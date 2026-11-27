@@ -183,60 +183,6 @@ class DecoderFitTest {
     }
 
     @Test
-    fun captureReaderKeepsOnlyTheRideBetweenMarkers() {
-        fun hrLine(ts: Long, bpm: Int): String {
-            val f = Ant.encode(Ant.BROADCAST, bytes(0, 0x80, 0xFF, 0xFF, 0xFF, 0, 0, 1, bpm, 0x80, 0x1B, 0x45, 120, 0x31))
-            return "$ts,${f.hex().replace(" ", "")}"
-        }
-        val lines = sequenceOf(hrLine(1000, 50), "1500,RIDE_START", hrLine(2000, 60), hrLine(3000, 70),
-            "3500,RIDE_STOP", hrLine(4000, 80))
-        val hr = CaptureReader.read(lines).filter { it.metric == Metrics.HEART_RATE }.map { it.value }
-        assertEquals(listOf(60.0, 70.0), hr)
-    }
-
-    @Test
-    fun captureWithTwoRidesExportsTheLatestOne() {
-        fun hrLine(ts: Long, bpm: Int): String {
-            val f = Ant.encode(Ant.BROADCAST, bytes(0, 0x80, 0xFF, 0xFF, 0xFF, 0, 0, 1, bpm, 0x80, 0x1B, 0x45, 120, 0x31))
-            return "$ts,${f.hex().replace(" ", "")}"
-        }
-        val lines = sequenceOf("1000,RIDE_START", hrLine(1500, 60), "2000,RIDE_STOP",
-            hrLine(2500, 65), "3000,RIDE_START", hrLine(3500, 70), "4000,RIDE_STOP")
-        val hr = CaptureReader.read(lines).filter { it.metric == Metrics.HEART_RATE }.map { it.value }
-        assertEquals(listOf(70.0), hr)
-    }
-
-    @Test
-    fun rideInfoTellsFinishedFromUnfinishedAndNone() {
-        val none = CaptureReader.rideInfo(sequenceOf("1000,A40340004600A1"))
-        assertEquals(null, none.startMs)
-
-        val unfinished = CaptureReader.rideInfo(sequenceOf("1000,RIDE_START", "1500,A40340004600A1"))
-        assertEquals(1000L, unfinished.startMs)
-        assertEquals(false, unfinished.finished)
-
-        val finished = CaptureReader.rideInfo(sequenceOf("1000,RIDE_START", "2000,RIDE_STOP"))
-        assertEquals(true, finished.finished)
-
-        // a second ride after a finished one, never stopped: the latest ride decides
-        val second = CaptureReader.rideInfo(sequenceOf("1000,RIDE_START", "2000,RIDE_STOP", "3000,RIDE_START"))
-        assertEquals(3000L, second.startMs)
-        assertEquals(false, second.finished)
-    }
-
-    @Test
-    fun unfinishedRideExportsEverythingAfterItsStart() {
-        fun hrLine(ts: Long, bpm: Int): String {
-            val f = Ant.encode(Ant.BROADCAST, bytes(0, 0x80, 0xFF, 0xFF, 0xFF, 0, 0, 1, bpm, 0x80, 0x1B, 0x45, 120, 0x31))
-            return "$ts,${f.hex().replace(" ", "")}"
-        }
-        // no RIDE_STOP: the app died mid-ride, the last line may even be cut off
-        val lines = sequenceOf(hrLine(500, 40), "1000,RIDE_START", hrLine(1500, 60), hrLine(2500, 70), "2600,A4")
-        val hr = CaptureReader.read(lines).filter { it.metric == Metrics.HEART_RATE }.map { it.value }
-        assertEquals(listOf(60.0, 70.0), hr)
-    }
-
-    @Test
     fun distanceRestartsAtZeroAfterResetRequest() {
         val t = SensorTracker(2.0)
         csc(t, 0, 123, 0, 0, 0, 0, 0, 0, 0, 0)
@@ -272,17 +218,6 @@ class DecoderFitTest {
         assertEquals(5.toByte(), r.rightPco)
         assertEquals(270.0f, r.getLeftPowerPhase(0), 1.0f)
         assertEquals(90.0f, r.getLeftPowerPhase(1), 1.0f)
-    }
-
-    @Test
-    fun captureReaderParsesBroadcastWithExtendedId() {
-        // ch0 broadcast, HR page, bpm 0x3C, extended flag 0x80, devnum 17691 (0x451B), devtype 120
-        val frame = Ant.encode(Ant.BROADCAST, bytes(0, 0x80, 0xFF, 0xFF, 0xFF, 0xB6, 0x35, 0x3E, 0x3C, 0x80, 0x1B, 0x45, 120, 0x31))
-        val csv = sequenceOf("1794042000000,${frame.hex().replace(" ", "")}", "garbage", "17940420010")
-        val s = CaptureReader.read(csv)
-        assertEquals(1, s.size)
-        assertEquals(17691, s[0].devNum)
-        assertEquals(60.0, s[0].value, 0.0)
     }
 
     @Test

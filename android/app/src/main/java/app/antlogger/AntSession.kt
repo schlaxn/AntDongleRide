@@ -14,13 +14,12 @@ import java.util.concurrent.ConcurrentHashMap
  * thread does the stick's own configuration (reset, receive channels, watchdog re-configuration).
  *
  * Logged per session: raw frames (`ts_ms,hex`, and `ts_ms,hex,T` for the configuration frames we send to
- * the stick) and, per ride, every decoded sample (`ts_ms,devtype,devnum,metric,value`).
- * The raw log is the source of truth.
+ * the stick) with ride markers. Decoded samples go to the caller, which records them ([RideLog]).
  */
 class AntSession(
     private val usb: UsbAnt,
     private val rawLog: File,
-    private val newSamplesFile: () -> File, // one sample file per ride
+    private val onSamples: (List<Sample>) -> Unit, // every decoded value, on the reader thread
     private val onLine: (String) -> Unit,
 ) {
     @Volatile private var running = false
@@ -31,9 +30,6 @@ class AntSession(
 
     /** "devtype:devnum:page" -> count */
     val pageCounts = ConcurrentHashMap<String, Int>()
-
-    /** metric -> (latest value, timestamp ms). Read by the live display. */
-    val live = ConcurrentHashMap<String, Pair<Double, Long>>()
 
     private val lastPayload = ConcurrentHashMap<String, ByteArray>()
 
@@ -46,7 +42,6 @@ class AntSession(
 
     private val logLock = Any()
     private var rawWriter: Writer? = null
-    private var samplesWriter: Writer? = null
     private val tracker = SensorTracker()
 
     // ---------- configuring the stick (setup thread only) ----------
@@ -96,41 +91,22 @@ class AntSession(
         onLine("channel $channel listening for ${Ant.DEVICE_TYPES.getValue(devType).first}")
     }
 
-    // ---------- ride gating ----------
-    /** True when a heart-rate signal arrived within the last 4 s. */
-    fun heartRateLive(): Boolean =
-        live[Metrics.HEART_RATE]?.let { System.currentTimeMillis() - it.second <= 4000 } == true
-
-    @Volatile var rideActive = false
-        private set
-    @Volatile var rideStartMs = 0L
-        private set
-
-    /** Starts a ride (own samples file, start marker). Refused while no heart rate is received. */
-    fun beginRide(): Boolean {
-        if (rideActive || !heartRateLive()) return false
+    // ---------- ride markers in the raw capture (the analysis scripts cut rides out by them) ----------
+    /** Marks the start of a recording; sensor distance counts from here. */
+    fun markRideStart() {
         synchronized(logLock) {
             val now = System.currentTimeMillis()
-            samplesWriter = newSamplesFile().bufferedWriter().also { it.write("ts_ms,devtype,devnum,metric,value\n") }
             rawWriter?.write("$now,WHEEL_MM,${(tracker.wheelM * 1000).toInt()}\n")
             rawWriter?.write("$now,RIDE_START\n")
             rawWriter?.flush()
-            tracker.requestDistanceReset() // distance counts from the start of the ride
-            rideStartMs = now
-            rideActive = true
+            tracker.requestDistanceReset()
         }
-        return true
     }
 
-    /** Ends the ride; the stick stays connected and the live display keeps running. */
-    fun endRide() {
+    fun markRideStop() {
         synchronized(logLock) {
-            if (!rideActive) return
             rawWriter?.write("${System.currentTimeMillis()},RIDE_STOP\n")
             rawWriter?.flush()
-            try { samplesWriter?.flush(); samplesWriter?.close() } catch (_: Exception) {}
-            samplesWriter = null
-            rideActive = false
         }
     }
 
@@ -152,7 +128,7 @@ class AntSession(
             }
             synchronized(logLock) {
                 try { rawWriter?.flush(); rawWriter?.close() } catch (_: Exception) {}
-                try { samplesWriter?.flush(); samplesWriter?.close() } catch (_: Exception) {}
+                rawWriter = null
             }
             running = false
         }, "ant-reader").also { it.start() }
@@ -195,7 +171,7 @@ class AntSession(
             }
         }
         if (now - lastFlush > 1000) { // keep the files current so a crash or pull loses at most 1 s
-            synchronized(logLock) { rawWriter?.flush(); samplesWriter?.flush() }
+            synchronized(logLock) { rawWriter?.flush() }
             lastFlush = now
         }
     }
@@ -208,12 +184,8 @@ class AntSession(
             if (lastPayload[key]?.contentEquals(b.payload) == true) return
             lastPayload[key] = b.payload
         }
-        for (s in tracker.decode(now, b.devType, b.devNum, b.payload)) {
-            live[s.metric] = s.value to now
-            synchronized(logLock) {
-                samplesWriter?.write("${s.tsMs},${s.devType},${s.devNum},${s.metric},${s.value}\n")
-            }
-        }
+        val samples = tracker.decode(now, b.devType, b.devNum, b.payload)
+        if (samples.isNotEmpty()) onSamples(samples)
     }
 
     private fun describe(f: Frame): String? {
@@ -242,7 +214,6 @@ class AntSession(
     }
 
     fun stop() {
-        endRide()
         running = false
         setupThread?.interrupt()
         setupThread?.join(2000)

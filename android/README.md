@@ -1,11 +1,15 @@
-# ANT Logger (Android)
+# MyTraining (Android)
 
-Standalone Android logger for ANT+ sensors through an ANT USB stick on an OTG adapter. No root, no
-vendor service: the app talks to the stick directly through the Android USB Host API (a Kotlin port of
-`../ant/`). Recording runs in a foreground service, so it survives a locked screen. Raw ANT frames are
-always logged; `.fit` export is built from that raw log.
+Standalone Android training recorder and Bluetooth broadcaster. What is plugged into the USB port (OTG) picks the mode:
+a **WaterRower S4**, an **ANT+ USB stick**, or **nothing** (simulation). Heart rate comes from a Bluetooth sensor
+(a watch broadcasting its heart rate, or a strap) in every mode, and from ANT+ with the stick. No root, no vendor
+service. Recording runs in a foreground service, so it survives a locked screen, and ends in a `.fit` file.
 
 ## HARD CONSTRAINT: read-only, never write to sensors
+Besides ANT+ (below): the only thing sent to a **Bluetooth** heart rate sensor is the standard notification switch
+(`HeartRate.requireNotifyOnly`), and the only thing sent to the **WaterRower** is its `USB` handshake
+(`S4.requireHandshakeOnly`).
+
 This app only **listens**. It must never transmit anything to a sensor, in particular nothing that can
 change a power meter's configuration: no calibration or zero offset, no crank length, no capabilities or
 8 Hz / cycling-dynamics "set" commands, no acknowledged or burst data of any kind. Calibration and crank
@@ -25,32 +29,32 @@ How it is enforced:
   smoothness 0x13, battery) need no enabling. An earlier version that sent the enable command exists in git
   history (commit b7fda8d) and was removed on purpose.
 
-Status: Phase 1 spike. Verified with a heart-rate watch only. Pedal pages (power, balance,
-cycling dynamics) are not yet verified on real hardware.
+Status: unit tests, build and app start verified. The merged app's sessions, Bluetooth heart rate and the rower over
+USB are not yet verified on hardware; of the ANT+ side, heart rate and pedals worked in the earlier ANT+ logger.
 
 ## What it does
-- Opens the ANT USB stick 2 / USB-m (VID 0FCF, PID 1008/1009) and listens on wildcard channels
-  (heart rate, power x2, speed and cadence) with infinite search.
-- Two pages (swipe or tabs), no scrolling, everything scaled to the display, portrait, true-black theme:
-  **Setup** (connect, start/stop recording, settings, device info, raw message log) and **Live** (power,
-  heart rate, cadence, balance, power phase, effectiveness, smoothness, PCO, rider position). A banner on
-  both pages shows connection, recording time, heart rate, power and speed.
-- Recording needs a live heart rate (cadence and speed sensors are optional). Connect and recording are
-  separate: stopping a ride keeps the stick connected.
-- Raw log per connection: `capture_<time>.csv` with `ts_ms,<raw ANT frame hex>` plus ride start/stop and wheel
-  markers, in the app folder `Android/data/app.antlogger/files/`. Per ride: `samples_<time>.csv` with every
-  decoded value.
-- Watchdog: if the stick restarts itself, channels are re-configured.
-- **Automatic .fit export when a recording is stopped**: writes `ride_<time>.fit` (1 Hz records, dropouts left
-  as gaps; only fields Garmin supports) and copies it to Downloads. Garmin Connect imports it.
-- Uploading to Garmin Connect: the Garmin Connect Android app cannot import activity files (it treats a `.fit` as a course), and there is no
-  official personal upload API. The Setup button "Open Garmin import page (Chrome)" opens `connect.garmin.com/app/import-data` in Chrome; pick the
-  exported ride from Downloads there.
-- Screen stays on while the app is open. Optional checkbox "Dim screen when idle" (off by default): after 15 s
-  without a touch the brightness drops to a minimum, any touch restores it at once (that first touch only
-  wakes the screen and presses nothing). The screen itself never turns off.
-- At the next app start, before any connection, a ride that began but was never stopped (app killed, phone
-  died) is exported from its raw log, once.
+| USB port | Recorded | Heart rate | Bluetooth broadcast |
+|---|---|---|---|
+| WaterRower S4 | speed, distance, stroke rate, power (cube law) | Bluetooth | rower (FTMS + power) or bike |
+| ANT+ stick | power, cadence, speed, pedal dynamics | ANT+ or Bluetooth | none |
+| nothing | simulated pace and stroke rate | Bluetooth | rower (FTMS + power) or bike |
+
+- Two pages (swipe or tabs), no scrolling, everything scaled to the display, portrait, true-black theme: **Setup**
+  (start the session, heart rate watch, mode settings, messages) and **Live** (start/stop recording, values, sliders
+  for rower and simulation; pedal dashboard for ANT+).
+- **Bike profile** (rower and simulation): broadcasts only Cycling Power, speed x speed factor (1/2 to 2) and stroke
+  rate x cadence factor, to ride a bike app while rowing. The factors never reach the `.fit`.
+- Recording starts only with a live heart rate, from ANT+ or Bluetooth. `samples_<time>_<kind>.csv` is written every second (`.part` while recording) and
+  exported on stop to `row_`, `ride_` (ANT+) or `sim_<time>.fit`, copied to Downloads. Dropouts stay gaps. A recording
+  that was never stopped is exported at the next app start.
+- ANT+ mode also keeps the raw `capture_<time>.csv` (`ts_ms,<raw ANT frame hex>` with ride and wheel markers) for the
+  scripts in `analysis/`. Files are in `Android/data/app.mytraining/files/`.
+- Watchdog: if the ANT+ stick restarts itself, channels are re-configured.
+- Uploading to Garmin Connect: the Garmin Connect Android app cannot import activity files (it treats a `.fit` as a
+  course), and there is no official personal upload API. The Setup button opens `connect.garmin.com/app/import-data`
+  in Chrome; pick the exported file from Downloads there.
+- Screen stays on while the app is open. Optional "Dim screen when idle" (off by default): after 15 s without a touch
+  the brightness drops, any touch restores it (that first touch presses nothing).
 
 ## Build and install (Windows)
 1. JDK 17: `winget install EclipseAdoptium.Temurin.17.JDK`
@@ -95,8 +99,13 @@ Google's developer verification (global from 2027) may require registering the p
 sideloaded apps; see the Android Developer Console, free "limited distribution" account for up to 20 devices.
 
 ## Layout
-- `AntProtocol.kt` framing and checksum, `UsbAnt.kt` bulk transfer, `AntSession.kt` channels, reader and
-  setup threads, watchdog, `RecorderService.kt` foreground service, `Decoder.kt` page decoding and capture
-  reader, `FitExporter.kt` .fit writer (official Garmin FIT SDK), `MainActivity.kt` UI.
+- ANT+: `AntProtocol.kt` framing, checksum and the read-only guard, `UsbAnt.kt` bulk transfer, `AntSession.kt` channels,
+  reader and setup threads, watchdog, `Decoder.kt` page decoding.
+- WaterRower and simulation: `UsbS4.kt`, `RowerLink.kt`, `S4.kt`, `Smoothing.kt`, `Encoders.kt` (Bluetooth byte layouts).
+- Bluetooth: `Broadcaster.kt` and `SensorPeripheral.kt` (what the phone poses as), `HeartRate.kt` and
+  `HeartRateClient.kt` (the watch).
+- Session and recording: `TrainingService.kt` foreground service, `Training.kt` one session, `Model.kt` modes, live
+  values, bike pose, `RideLog.kt`, `FitExporter.kt` (official Garmin FIT SDK), `RideExport.kt`.
+- Screens: `MainActivity.kt`, `DashView.kt`, `LiveView.kt` (ANT+), `RowView.kt` (rower, simulation).
 - Lessons learned: never block the thread that reads the stick while writing to it (the stick's serial
   queue overflows, event 0x34, and it resets itself).

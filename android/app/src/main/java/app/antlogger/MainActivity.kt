@@ -2,6 +2,7 @@ package app.antlogger
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -9,6 +10,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
@@ -24,22 +26,25 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /**
  * Two pages, swipe or tap the tabs, no scrolling, everything sized from the display:
- *  - Setup: connect, start recording, heart rate and power, settings, raw message log.
- *  - Live: pedal dynamics and the Stop recording button.
- * A status strip on top of both pages shows the connection, recording time, heart rate, power and speed.
+ *  - Setup: start the session, heart rate watch, settings of the mode, messages.
+ *  - Live: the Start/Stop recording button, the values and (rower, simulation) the sliders.
+ * The mode follows what is plugged into the USB port: WaterRower, ANT+ stick, or nothing (simulation). A status strip
+ * on top of both pages shows the mode, recording time, heart rate, power and speed.
  */
 class MainActivity : Activity() {
     private lateinit var usbManager: UsbManager
@@ -51,29 +56,41 @@ class MainActivity : Activity() {
     private lateinit var tabSetup: Button
     private lateinit var tabLive: Button
     private lateinit var connectButton: Button
+    private lateinit var watchButton: Button
     private lateinit var recordButton: Button
-    private lateinit var garminButton: Button
     private lateinit var statusText: TextView
+    private lateinit var infoText: TextView
     private lateinit var pagesView: TextView
-    private lateinit var devInfo: TextView
     private lateinit var logView: TextView
-    private lateinit var liveView: LiveView
+    private lateinit var rowSettings: LinearLayout  // rower and simulation: profile and fill level
+    private lateinit var antSettings: LinearLayout  // ANT+: wheel size and heart rate preference
+    private lateinit var profileButton: Button
+    private lateinit var hrPreferButton: Button
+    private lateinit var antLive: LiveView
+    private lateinit var rowPage: LinearLayout
+    private lateinit var rowView: RowView
+    private lateinit var bikeSliders: LinearLayout
+    private lateinit var simSliders: LinearLayout
+    private lateinit var pauseButton: Button
     private lateinit var gestures: GestureDetector
+    private val sliders = ArrayList<SeekBar>()      // a swipe that starts on one of them must not change the page
+    private var refreshPaceLabel: () -> Unit = {}
 
     private var page = 0
-    private var wasRiding = false
+    private var wasRecording = false
     private var dimEnabled = false
     private var dimmed = false
     private var swallowTouch = false
     private var lastTouchMs = System.currentTimeMillis()
     private var note: String? = null
     private var noteUntil = 0L
+    private var afterPermissions: (() -> Unit)? = null
 
     private val permissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != ACTION_PERMISSION) return
             val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-            if (granted) startService() else say("USB permission denied")
+            if (granted) startSession() else say("USB permission denied")
         }
     }
 
@@ -82,68 +99,114 @@ class MainActivity : Activity() {
         noteUntil = System.currentTimeMillis() + seconds * 1000L
     }
 
-    private fun lv(metric: String): Double? {
-        val p = RecorderService.session?.live?.get(metric) ?: return null
-        return if (System.currentTimeMillis() - p.second <= 4000) p.first else null
-    }
+    private fun detectMode() = Mode.of(UsbS4.find(usbManager) != null, UsbAnt.find(usbManager) != null)
 
     private val tick = object : Runnable {
         override fun run() {
-            val s = RecorderService.session
-            val riding = s?.rideActive == true
-            // starting a ride jumps to the live page, stopping returns to setup
-            if (riding && !wasRiding) show(1)
-            if (!riding && wasRiding) {
-                // the ride just ended (RIDE_STOP is written and flushed): export it automatically
-                show(0)
-                exportFit()
-            }
-            wasRiding = riding
+            val s = TrainingService.current
+            val recording = s?.recording == true
+            if (recording && !wasRecording) show(1) // starting a recording jumps to the live page
+            wasRecording = recording
+            val mode = s?.mode ?: detectMode() // fixed while a session runs
 
-            updateStrip(s)
+            updateStrip(s, mode)
+            updateSetup(s, mode)
+            updateLive(s, mode)
             if (dimEnabled && !dimmed && System.currentTimeMillis() - lastTouchMs > DIM_AFTER_MS) {
                 setBrightness(0.02f) // the lowest useful level; the app keeps the screen on
                 dimmed = true
             }
-            if (s != null) {
-                connectButton.isEnabled = !riding
-                connectButton.text = if (riding) "Disconnect (stop recording first)" else "Disconnect"
-                // one button for both: start (needs a live heart rate) and stop (red while recording)
-                recordButton.isEnabled = riding || s.heartRateLive()
-                recordButton.text = when {
-                    riding -> "STOP RECORDING"
-                    s.heartRateLive() -> "Start recording"
-                    else -> "Start recording (waiting for heart rate...)"
-                }
-                recordButton.setBackgroundColor(if (riding) Color.rgb(170, 30, 30) else Color.rgb(40, 40, 40))
-                pagesView.text = s.pageCounts.entries.sortedBy { it.key }
-                    .joinToString("   ") { "${it.key} x${it.value}" }.ifEmpty { "no broadcast pages yet" }
-            } else {
-                connectButton.isEnabled = true
-                connectButton.text = "Connect"
-                recordButton.isEnabled = false
-                recordButton.text = "Start recording (connect first)"
-                recordButton.setBackgroundColor(Color.rgb(40, 40, 40))
-                pagesView.text = ""
-            }
-            devInfo.text = deviceInfo(s)
-            statusText.text = if (System.currentTimeMillis() < noteUntil) note
-            else if (s != null) "raw log ${RecorderService.logFile?.name}" else "idle"
-
-            // show as many of the newest raw messages as fit the log area
-            val lines = (logView.height / logView.lineHeight.coerceAtLeast(1)).coerceAtLeast(3)
-            logView.text = RecorderService.lines.toList().takeLast(lines).joinToString("\n")
-
-            liveView.invalidate()
             ui.postDelayed(this, 500)
         }
     }
 
+    private fun updateStrip(s: Training?, mode: Mode) {
+        val hr = LiveValues.shared.get(Metrics.HEART_RATE)?.let { "HR ${it.toInt()}" } ?: "HR -"
+        val pw = s?.live?.get(Metrics.POWER)?.let { "${it.toInt()} W" } ?: "- W"
+        val sp = s?.live?.get(Metrics.SPEED_KMH)?.let { "%.1f km/h".format(it) }
+        val extra = listOfNotNull(hr, pw, sp).joinToString(" · ")
+        val name = if (mode == Mode.SIM) "SIMULATION" else mode.title
+        when {
+            s == null -> {
+                strip.text = "$name · not started · $hr"
+                strip.setBackgroundColor(Color.rgb(40, 40, 40))
+                strip.setTextColor(Color.rgb(170, 170, 170))
+            }
+            s.recording -> {
+                val sec = (System.currentTimeMillis() - s.recordStartMs) / 1000
+                strip.text = "● REC %d:%02d:%02d · %s · %s".format(sec / 3600, sec % 3600 / 60, sec % 60, name, extra)
+                strip.setBackgroundColor(Color.rgb(120, 20, 20))
+                strip.setTextColor(Color.WHITE)
+            }
+            else -> {
+                strip.text = "$name · not recording · $extra"
+                // amber for the simulation, so it is not taken for a real source
+                strip.setBackgroundColor(if (mode == Mode.SIM) Color.rgb(110, 80, 0) else Color.rgb(20, 70, 40))
+                strip.setTextColor(Color.WHITE)
+            }
+        }
+    }
+
+    private fun updateSetup(s: Training?, mode: Mode) {
+        val recording = s?.recording == true
+        connectButton.isEnabled = !recording
+        connectButton.text = when {
+            s == null && mode == Mode.SIM -> "Start simulation (nothing on USB)"
+            s == null -> "Start: ${mode.title}"
+            recording -> "Stop session (stop recording first)"
+            else -> "Stop ${s.mode.title} session"
+        }
+        watchButton.text = if (Controls.hrAddress.isEmpty()) "Heart rate watch: none (tap to choose)"
+        else "Heart rate watch: ${Controls.hrName.ifEmpty { Controls.hrAddress }}"
+        rowSettings.visibility = if (mode == Mode.ANT) View.GONE else View.VISIBLE
+        antSettings.visibility = if (mode == Mode.ANT) View.VISIBLE else View.GONE
+        profileButton.isEnabled = s == null // the Bluetooth sensors are set up at the session start
+        profileButton.text = if (Controls.bike) "Broadcast as: BIKE (power + cadence)" else "Broadcast as: ROWER (FTMS + power)"
+        hrPreferButton.text = "If both: use ${if (Controls.preferBleHr) "Bluetooth" else "ANT+"} heart rate"
+        hrPreferButton.isEnabled = !recording
+
+        val failed = TrainingService.error
+        statusText.text = when {
+            System.currentTimeMillis() < noteUntil -> note
+            s == null -> listOf(failed ?: "idle", Watch.status).joinToString("\n")
+            else -> listOf(s.sourceStatus, Watch.status).joinToString("\n")
+        }
+        val ant = s?.ant
+        infoText.text = when {
+            mode != Mode.ANT -> s?.broadcaster?.status ?: "Rower and simulation are broadcast over Bluetooth"
+            else -> pedalInfo(s)
+        }
+        pagesView.text = ant?.pageCounts?.entries?.sortedBy { it.key }
+            ?.joinToString("   ") { "${it.key} x${it.value}" }?.ifEmpty { "no broadcast pages yet" } ?: ""
+        // show as many of the newest raw messages as fit the log area
+        val lines = (logView.height / logView.lineHeight.coerceAtLeast(1)).coerceAtLeast(3)
+        logView.text = s?.antLines?.toList()?.takeLast(lines)?.joinToString("\n") ?: ""
+    }
+
+    private fun updateLive(s: Training?, mode: Mode) {
+        val recording = s?.recording == true
+        val heart = LiveValues.shared.hasHeartRate()
+        recordButton.isEnabled = recording || (s != null && heart) // stopping always works
+        recordButton.text = when {
+            recording -> "STOP RECORDING"
+            s != null && !heart -> "Start recording (waiting for heart rate...)"
+            s != null -> "Start recording"
+            else -> "Start recording (start the session first)"
+        }
+        recordButton.setBackgroundColor(if (recording) Color.rgb(170, 30, 30) else Color.rgb(40, 40, 40))
+        antLive.visibility = if (mode == Mode.ANT) View.VISIBLE else View.GONE
+        rowPage.visibility = if (mode == Mode.ANT) View.GONE else View.VISIBLE
+        bikeSliders.visibility = if (Controls.bike) View.VISIBLE else View.GONE
+        simSliders.visibility = if (mode == Mode.SIM) View.VISIBLE else View.GONE
+        pauseButton.text = if (Controls.paused) "Resume (standing still now)" else "Pause (stand still)"
+        refreshPaceLabel() // its watts depend on the fill setting
+        if (mode == Mode.ANT) antLive.invalidate() else rowView.invalidate()
+    }
+
     /** Battery and the dynamics settings the pedals report. Both arrive rarely, so they stay for 2 minutes. */
-    private fun deviceInfo(s: AntSession?): String {
+    private fun pedalInfo(s: Training?): String {
         if (s == null) return "Pedals: not connected"
-        fun long(metric: String): Double? =
-            s.live[metric]?.takeIf { System.currentTimeMillis() - it.second <= 120_000 }?.first
+        fun long(metric: String): Double? = s.live.get(metric, System.currentTimeMillis(), 120_000)
         val batt = long(Metrics.BATTERY_V)?.let { v ->
             val st = when (long(Metrics.BATTERY_STATUS)?.toInt()) {
                 1 -> "new"; 2 -> "good"; 3 -> "ok"; 4 -> "low"; 5 -> "critical"; else -> "?"
@@ -154,32 +217,8 @@ class MainActivity : Activity() {
             Metrics.DYN_8HZ to "8 Hz", Metrics.DYN_POWER_PHASE to "power phase", Metrics.DYN_PCO to "PCO",
             Metrics.DYN_RIDER_POSITION to "rider position", Metrics.DYN_BARYCENTER to "barycenter",
         ).mapNotNull { (m, n) -> long(m)?.let { "$n ${if (it > 0.5) "on" else "off"}" } }
-        return "Pedal battery: $batt\nPedals report: " + (if (flags.isEmpty()) "no settings broadcast yet" else flags.joinToString(", "))
-    }
-
-    private fun updateStrip(s: AntSession?) {
-        val hr = lv(Metrics.HEART_RATE)?.let { "HR ${it.toInt()}" } ?: "HR -"
-        val pw = lv(Metrics.POWER)?.let { "${it.toInt()} W" } ?: "- W"
-        val sp = lv(Metrics.SPEED_KMH)?.let { "%.1f km/h".format(it) }
-        val extra = listOfNotNull(hr, pw, sp).joinToString(" · ")
-        when {
-            s == null -> {
-                strip.text = "NOT CONNECTED"
-                strip.setBackgroundColor(Color.rgb(40, 40, 40))
-                strip.setTextColor(Color.rgb(170, 170, 170))
-            }
-            s.rideActive -> {
-                val sec = (System.currentTimeMillis() - s.rideStartMs) / 1000
-                strip.text = "● REC %d:%02d:%02d · %s".format(sec / 3600, sec % 3600 / 60, sec % 60, extra)
-                strip.setBackgroundColor(Color.rgb(120, 20, 20))
-                strip.setTextColor(Color.WHITE)
-            }
-            else -> {
-                strip.text = "CONNECTED · not recording · $extra"
-                strip.setBackgroundColor(Color.rgb(20, 70, 40))
-                strip.setTextColor(Color.WHITE)
-            }
-        }
+        return "Pedal battery: $batt\nPedals report: " +
+            (if (flags.isEmpty()) "no settings broadcast yet" else flags.joinToString(", "))
     }
 
     private fun show(i: Int) {
@@ -207,9 +246,16 @@ class MainActivity : Activity() {
         return super.dispatchTouchEvent(ev)
     }
 
+    private fun onSlider(e: MotionEvent): Boolean {
+        val r = Rect()
+        return sliders.any { it.isShown && it.getGlobalVisibleRect(r) && r.contains(e.rawX.toInt(), e.rawY.toInt()) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
+        Controls.load(this)
+        LiveValues.shared.preferBleHr = Controls.preferBleHr
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // true black everywhere: window, status bar and navigation bar (screen stays on while recording)
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.BLACK))
@@ -219,7 +265,7 @@ class MainActivity : Activity() {
         val dm = resources.displayMetrics
         val h = dm.heightPixels.toFloat()
         val tStrip = h * 0.021f
-        val tBtn = h * 0.024f
+        val tBtn = h * 0.022f
         val tSmall = h * 0.0165f
         fun Button.dark(size: Float = tBtn): Button {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
@@ -230,8 +276,38 @@ class MainActivity : Activity() {
         }
         fun weight(w: Float, height: Int = 0) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height, w)
         fun gap(v: View) { (v.layoutParams as LinearLayout.LayoutParams).setMargins(0, (h * 0.004f).toInt(), 0, (h * 0.004f).toInt()) }
+        fun small(color: Int = Color.rgb(200, 200, 200), size: Float = tSmall) = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+            setTextColor(color)
+            gravity = Gravity.CENTER_VERTICAL
+        }
 
-        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        /** A slider with its value above it; [text] turns the position into the shown line, [onChange] stores it. */
+        fun slider(parent: LinearLayout, max: Int, start: Int, text: (Int) -> String, onChange: (Int) -> Unit): () -> Unit {
+            val label = small(Color.WHITE)
+            val bar = SeekBar(this).apply {
+                this.max = max
+                progress = start.coerceIn(0, max)
+            }
+            label.text = text(bar.progress)
+            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    onChange(p)
+                    label.text = text(p)
+                }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) { Controls.save(this@MainActivity) }
+            })
+            sliders += bar
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(label, weight(1f))
+                addView(bar, weight(1.3f))
+            }
+            parent.addView(box, weight(1f))
+            return { label.text = text(bar.progress) }
+        }
 
         strip = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, tStrip)
@@ -241,43 +317,51 @@ class MainActivity : Activity() {
         }
 
         // ---------- setup page ----------
-        connectButton = Button(this).dark().apply { text = "Connect"; setOnClickListener { onConnect() } }
-        recordButton = Button(this).dark().apply {
-            text = "Start recording (connect first)"
-            isEnabled = false
-            setOnClickListener {
-                val s = RecorderService.session ?: return@setOnClickListener
-                if (s.rideActive) s.endRide() else s.beginRide()
-            }
-        }
-        garminButton = Button(this).dark(tBtn * 0.85f).apply {
+        connectButton = Button(this).dark().apply { setOnClickListener { onConnect() } }
+        watchButton = Button(this).dark(tBtn * 0.85f).apply { setOnClickListener { chooseWatch() } }
+        val garminButton = Button(this).dark(tBtn * 0.85f).apply {
             text = "Open Garmin import page (Chrome)"
             setOnClickListener { openGarminImportPage() }
         }
         // "Dim screen when idle": a checkbox, off by default; a touch brings the brightness back
-        val dimCheck = android.widget.CheckBox(this).apply {
+        val dimCheck = CheckBox(this).apply {
             text = "Dim screen when idle (touch wakes it)"
             setTextSize(TypedValue.COMPLEX_UNIT_PX, tBtn * 0.8f)
             setTextColor(Color.WHITE)
-            isChecked = prefs.getBoolean("dim", false)
+            isChecked = Controls.prefs(context).getBoolean("dim", false)
             setOnCheckedChangeListener { _, on ->
-                prefs.edit().putBoolean("dim", on).apply()
+                Controls.prefs(context).edit().putBoolean("dim", on).apply()
                 applyDim(on)
             }
         }
         applyDim(dimCheck.isChecked)
+
+        profileButton = Button(this).dark(tBtn * 0.85f).apply {
+            setOnClickListener { Controls.bike = !Controls.bike; Controls.save(context) }
+        }
+        rowSettings = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(profileButton, weight(1f))
+        }
+        // the fill level is the only rower setting; it is set before rowing
+        slider(rowSettings, 14, ((Controls.fillLitres - 13.0) * 2).roundToInt(),
+            { "Monitor fill setting: %.1f L (only scales the watts)".format(13.0 + it / 2.0) }) {
+            Controls.fillLitres = 13.0 + it / 2.0
+        }
+
         val wheelEdit = EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setTextSize(TypedValue.COMPLEX_UNIT_PX, tBtn * 0.8f)
             setTextColor(Color.WHITE)
-            setText(prefs.getInt("wheel_mm", 2105).toString())
+            setText(Controls.wheelMm.toString())
             gravity = Gravity.CENTER
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun afterTextChanged(s: android.text.Editable?) {
                     val mm = s?.toString()?.toIntOrNull() ?: return
                     if (mm in 1000..3000) {
-                        prefs.edit().putInt("wheel_mm", mm).apply()
-                        RecorderService.session?.wheelM = mm / 1000.0
+                        Controls.wheelMm = mm
+                        Controls.save(this@MainActivity)
+                        TrainingService.current?.ant?.wheelM = mm / 1000.0
                     }
                 }
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
@@ -287,61 +371,85 @@ class MainActivity : Activity() {
         val wheelRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(TextView(context).apply {
-                text = "Wheel circumference (mm), for speed sensors"
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, tSmall)
-                setTextColor(Color.rgb(170, 170, 170))
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f))
+            addView(small(Color.rgb(170, 170, 170)).apply { text = "Wheel circumference (mm), for speed sensors" },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f))
             addView(wheelEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
-        statusText = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, tSmall)
-            setTextColor(Color.rgb(200, 200, 200))
-            gravity = Gravity.CENTER_VERTICAL
+        hrPreferButton = Button(this).dark(tBtn * 0.85f).apply {
+            setOnClickListener {
+                Controls.preferBleHr = !Controls.preferBleHr
+                Controls.save(context)
+                LiveValues.shared.preferBleHr = Controls.preferBleHr
+            }
         }
-        devInfo = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, tSmall)
-            setTextColor(Color.rgb(200, 200, 200))
-            gravity = Gravity.CENTER_VERTICAL
+        antSettings = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(wheelRow, weight(1f))
+            addView(hrPreferButton, weight(1f))
         }
-        val readOnly = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, tSmall * 0.9f)
-            setTextColor(Color.rgb(130, 130, 130))
-            text = "Read-only: this app only listens and never sends anything to your sensors."
-            gravity = Gravity.CENTER_VERTICAL
+
+        statusText = small()
+        infoText = small()
+        val readOnly = small(Color.rgb(130, 130, 130), tSmall * 0.9f).apply {
+            text = "Read-only: nothing is sent to your sensors (Bluetooth HR: only 'send me updates')."
         }
-        pagesView = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, tSmall * 0.85f)
-            setTextColor(Color.rgb(150, 150, 150))
-            typeface = Typeface.MONOSPACE
-        }
-        logView = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, tSmall * 0.8f)
-            setTextColor(Color.rgb(190, 190, 190))
+        pagesView = small(Color.rgb(150, 150, 150), tSmall * 0.85f).apply { typeface = Typeface.MONOSPACE }
+        logView = small(Color.rgb(190, 190, 190), tSmall * 0.8f).apply {
             typeface = Typeface.MONOSPACE
             gravity = Gravity.BOTTOM
         }
         setupPage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((dm.widthPixels * 0.02f).toInt(), 0, (dm.widthPixels * 0.02f).toInt(), 0)
-            // controls first, right under the banner; heart rate and power are in the banner
             addView(connectButton, weight(1.0f)); gap(connectButton)
+            addView(watchButton, weight(1.0f)); gap(watchButton)
             addView(garminButton, weight(1.0f)); gap(garminButton)
+            addView(rowSettings, weight(2.2f))
+            addView(antSettings, weight(2.2f))
             addView(dimCheck, weight(0.8f))
-            addView(wheelRow, weight(0.8f))
-            addView(statusText, weight(1.5f)) // room for the export / recovery message (3-4 lines)
-            addView(devInfo, weight(1.2f))
+            addView(statusText, weight(1.8f)) // room for the export / recovery message (4 lines)
+            addView(infoText, weight(1.2f))
             addView(readOnly, weight(0.7f))
-            addView(pagesView, weight(1.3f))
-            addView(logView, weight(3.4f))
+            addView(pagesView, weight(1.1f))
+            addView(logView, weight(2.4f))
         }
 
         // ---------- live page ----------
-        liveView = LiveView(this) { RecorderService.session }
+        recordButton = Button(this).dark(tBtn * 1.1f).apply { setOnClickListener { onRecord() } }
+        antLive = LiveView(this) { TrainingService.current }
+        rowView = RowView(this) { TrainingService.current }
+        bikeSliders = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // logarithmic: 1/2 at the left, 1 in the middle, 2 at the right; each step is the same ratio
+        slider(bikeSliders, 200, ((ln(Controls.speedFactor) / ln(2.0) + 1.0) * 100).roundToInt(),
+            { "Speed factor x%.3f (broadcast only, watts with its cube)".format(2.0.pow(it / 100.0 - 1.0)) }) {
+            Controls.speedFactor = 2.0.pow(it / 100.0 - 1.0)
+        }
+        slider(bikeSliders, 200, ((Controls.cadenceFactor - 2.0) * 100).roundToInt(),
+            { "Cadence factor x%.2f (broadcast = stroke rate x this)".format(2.0 + it / 100.0) }) {
+            Controls.cadenceFactor = 2.0 + it / 100.0
+        }
+        simSliders = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // pace from 3:00 (slow, left) to 1:30 (fast, right) in one-second steps; speed and power follow from it
+        refreshPaceLabel = slider(simSliders, 90, 180 - Controls.paceS, {
+            val pace = 180 - it
+            "Simulated pace %d:%02d /500 m = %d W".format(pace / 60, pace % 60, rowingPowerW(500.0 / pace, Controls.fillLitres))
+        }) { Controls.paceS = 180 - it }
+        slider(simSliders, 120, (Controls.strokeRate * 2).roundToInt(),
+            { "Simulated stroke rate %.1f spm".format(it / 2.0) }) { Controls.strokeRate = it / 2.0 }
+        pauseButton = Button(this).dark(tBtn * 0.85f).apply { setOnClickListener { Controls.paused = !Controls.paused } }
+        simSliders.addView(pauseButton, weight(0.8f))
+        rowPage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((dm.widthPixels * 0.02f).toInt(), 0, (dm.widthPixels * 0.02f).toInt(), 0)
+            addView(rowView, weight(5f))
+            addView(bikeSliders, weight(2f))
+            addView(simSliders, weight(2.8f))
+        }
         livePage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(recordButton, weight(1.0f)); gap(recordButton) // same place and size as Connect on Setup
-            addView(liveView, weight(11f)) // the dashboard fills the rest of the page
+            addView(recordButton, weight(1.0f)); gap(recordButton)
+            addView(antLive, weight(11f)) // the dashboard of the mode fills the rest of the page
+            addView(rowPage, weight(11f))
         }
 
         // ---------- navigation ----------
@@ -380,7 +488,7 @@ class MainActivity : Activity() {
         // swipe left/right to change page
         gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
-                if (e1 == null) return false
+                if (e1 == null || onSlider(e1)) return false
                 val dx = e2.x - e1.x
                 val dy = e2.y - e1.y
                 if (abs(dx) > dm.widthPixels * 0.25f && abs(dx) > abs(dy) * 1.5f) {
@@ -392,39 +500,56 @@ class MainActivity : Activity() {
         })
 
         val filter = IntentFilter(ACTION_PERMISSION)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(permissionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-            }
-        } else {
-            registerReceiver(permissionReceiver, filter)
-        }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(permissionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(permissionReceiver, filter)
         ui.post(tick)
-        recoverUnfinishedRides()
+        recoverUnfinished()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Watch.screen(this, true)
+    }
+
+    override fun onStop() {
+        Watch.screen(this, false) // a running session keeps the watch connected
+        super.onStop()
     }
 
     override fun onDestroy() {
-        // the recording service keeps running on purpose; only the UI goes away
+        // the session service keeps running on purpose; only the UI goes away
         ui.removeCallbacks(tick)
         unregisterReceiver(permissionReceiver)
         super.onDestroy()
     }
 
+    // ---------- session ----------
     private fun onConnect() {
-        if (RecorderService.session != null) {
-            stopService(Intent(this, RecorderService::class.java))
-            say("disconnected")
+        if (TrainingService.current != null) {
+            stopService(Intent(this, TrainingService::class.java))
+            say("session stopped")
             return
         }
-        val device: UsbDevice? = UsbAnt.find(usbManager)
-        if (device == null) {
-            val all = usbManager.deviceList.values.joinToString { "%04X:%04X".format(it.vendorId, it.productId) }
-            say("No ANT stick found. USB devices seen: ${all.ifEmpty { "none" }}")
-            return
+        val mode = detectMode()
+        val wanted = ArrayList<String>()
+        if (Build.VERSION.SDK_INT >= 31) {
+            if (mode.broadcasts) wanted += Manifest.permission.BLUETOOTH_ADVERTISE
+            wanted += Manifest.permission.BLUETOOTH_CONNECT
+            wanted += Manifest.permission.BLUETOOTH_SCAN
         }
-        if (usbManager.hasPermission(device)) {
-            startService()
+        if (Build.VERSION.SDK_INT >= 33) wanted += Manifest.permission.POST_NOTIFICATIONS
+        withPermissions(wanted) {
+            if (mode.broadcasts && Build.VERSION.SDK_INT >= 31 &&
+                !granted(Manifest.permission.BLUETOOTH_ADVERTISE)) say("Bluetooth permission denied: cannot broadcast")
+            else openUsb()
+        }
+    }
+
+    /** Asks for the USB permission of whatever is plugged in, then starts the session. */
+    private fun openUsb() {
+        val device: UsbDevice? = UsbS4.find(usbManager) ?: UsbAnt.find(usbManager)
+        if (device == null || usbManager.hasPermission(device)) {
+            startSession()
         } else {
             val intent = Intent(ACTION_PERMISSION).setPackage(packageName)
             val pi = PendingIntent.getBroadcast(this, 0, intent, PendingIntent.FLAG_MUTABLE)
@@ -433,6 +558,116 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun startSession() {
+        Controls.save(this)
+        Controls.paused = false
+        TrainingService.error = null
+        val mode = detectMode()
+        startForegroundService(Intent(this, TrainingService::class.java).putExtra(TrainingService.EXTRA_MODE, mode.kind))
+        say("starting ${mode.title}...", 3)
+    }
+
+    private fun onRecord() {
+        val s = TrainingService.current ?: return
+        if (!s.recording) {
+            s.startRecording()
+            return
+        }
+        val file = s.stopRecording() ?: return
+        show(0)
+        say("exporting ...", 60)
+        val app = applicationContext
+        val preferBle = Controls.preferBleHr
+        Thread {
+            val msg = RideExport.export(app, file, preferBle, recovered = false)
+            ui.post { say(msg, 60) }
+        }.start()
+    }
+
+    /**
+     * At app start, before any session: a recording that was never stopped (app killed, phone died) is exported from
+     * its file. Nothing happens while a session is running, because it owns its file.
+     */
+    private fun recoverUnfinished() {
+        if (TrainingService.current != null) return
+        val dir = getExternalFilesDir(null) ?: return
+        val parts = RideLog.unfinished(dir)
+        if (parts.isEmpty()) return
+        val app = applicationContext
+        val preferBle = Controls.preferBleHr
+        val files = parts.map { RideLog.finish(it) } // renamed first, so each one is looked at once
+        Thread {
+            val results = files.map { RideExport.export(app, it, preferBle, recovered = true) }
+            ui.post { say(results.joinToString("\n"), 90) }
+        }.start()
+    }
+
+    // ---------- permissions ----------
+    private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
+    private fun withPermissions(wanted: List<String>, then: () -> Unit) {
+        val missing = wanted.filter { !granted(it) }
+        if (missing.isEmpty()) {
+            then()
+            return
+        }
+        afterPermissions = then
+        requestPermissions(missing.toTypedArray(), 1)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        val then = afterPermissions
+        afterPermissions = null
+        then?.invoke()
+    }
+
+    // ---------- heart rate watch ----------
+    /** Searches for Bluetooth heart rate sensors and lets the user tap one; it is remembered. */
+    private fun chooseWatch() {
+        val wanted = if (Build.VERSION.SDK_INT >= 31) {
+            listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        } else listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        withPermissions(wanted) {
+            if (wanted.all { granted(it) }) showWatchList() else say("Bluetooth permission denied: cannot search")
+        }
+    }
+
+    private fun showWatchList() {
+        val found = LinkedHashMap<String, String>() // address -> name
+        val rows = ArrayAdapter<String>(this, android.R.layout.simple_list_item_1)
+        val scan = HeartRateScan(this) { address, name ->
+            ui.post {
+                if (found[address] == null || (found[address]!!.isEmpty() && name.isNotEmpty())) {
+                    found[address] = name
+                    rows.clear()
+                    rows.addAll(found.map { (a, n) -> n.ifEmpty { a } })
+                }
+            }
+        }
+        if (!scan.start()) {
+            say("Cannot search: is Bluetooth on?")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Switch on heart rate broadcast on the watch, then tap it")
+            .setAdapter(rows) { _, i ->
+                val address = found.keys.elementAt(i)
+                useWatch(address, found[address] ?: "")
+            }
+            .setNeutralButton("Use none") { _, _ -> useWatch("", "") }
+            .setNegativeButton("Cancel", null)
+            .setOnDismissListener { scan.stop() }
+            .show()
+    }
+
+    private fun useWatch(address: String, name: String) {
+        Controls.hrAddress = address
+        Controls.hrName = name
+        Controls.save(this)
+        Watch.restart(this)
+    }
+
+    // ---------- screen ----------
     private fun setBrightness(level: Float) {
         val lp = window.attributes
         lp.screenBrightness = level
@@ -453,80 +688,9 @@ class MainActivity : Activity() {
         }
     }
 
-    /** A ride's .fit is named after its start time, so several rides in one capture never overwrite each other. */
-    private fun fitFileFor(dir: File, startMs: Long) =
-        File(dir, "ride_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(startMs)) + ".fit")
-
-    /** Exports the latest ride of [capture] and returns a one-line result. Call from a background thread. */
-    private fun exportCapture(capture: File, dir: File, recovered: Boolean): String {
-        return try {
-            val lines = capture.readLines()
-            val info = CaptureReader.rideInfo(lines.asSequence())
-            val samples = CaptureReader.read(lines.asSequence())
-            val startMs = info.startMs ?: samples.firstOrNull()?.tsMs
-                ?: return "nothing to export in ${capture.name}"
-            val fit = fitFileFor(dir, startMs)
-            val r = FitExporter.export(samples, fit)
-                ?: return "nothing to export: no decodable samples in ${capture.name}"
-            val where = copyToDownloads(fit)
-            (if (recovered) "RECOVERED unfinished ride: " else "exported ") +
-                "${fit.name}: ${r.seconds}s, avg HR ${r.avgHr ?: "-"}, max ${r.maxHr ?: "-"}. $where. " +
-                "To upload: tap the Garmin button and choose it."
-        } catch (e: Exception) {
-            "EXPORT ERROR: ${e.message}"
-        }
-    }
-
-    /** Called when a ride is stopped: exports the ride of the newest capture automatically. */
-    private fun exportFit() {
-        val dir = getExternalFilesDir(null) ?: return
-        val capture = dir.listFiles { f -> f.name.startsWith("capture_") && f.name.endsWith(".csv") }
-            ?.maxByOrNull { it.name }
-        if (capture == null) {
-            say("no capture to export")
-            return
-        }
-        say("exporting ${capture.name} ...")
-        Thread {
-            val msg = exportCapture(capture, dir, recovered = false)
-            ui.post { say(msg, 30) }
-        }.start()
-    }
-
-    /**
-     * At app start, before any connection: a ride that began but never got a stop marker (app killed, stick
-     * unplugged, phone died) is exported from its raw log. Each capture is looked at once; a ride whose .fit
-     * already exists is skipped. Nothing happens while a recording service is running, because it owns its file.
-     */
-    private fun recoverUnfinishedRides() {
-        if (RecorderService.session != null) return
-        val dir = getExternalFilesDir(null) ?: return
-        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
-        val scanned = prefs.getStringSet("scanned_captures", emptySet())!!.toMutableSet()
-        val captures = dir.listFiles { f -> f.name.startsWith("capture_") && f.name.endsWith(".csv") }
-            ?.sortedBy { it.name }?.filter { it.name !in scanned } ?: return
-        if (captures.isEmpty()) return
-        Thread {
-            val results = ArrayList<String>()
-            for (cap in captures) {
-                try {
-                    val info = cap.useLines { CaptureReader.rideInfo(it) }
-                    if (info.startMs != null && !info.finished && !fitFileFor(dir, info.startMs).exists()) {
-                        results += exportCapture(cap, dir, recovered = true)
-                    }
-                    scanned += cap.name
-                } catch (e: Exception) {
-                    results += "could not check ${cap.name}: ${e.message}"
-                }
-            }
-            prefs.edit().putStringSet("scanned_captures", scanned).apply()
-            if (results.isNotEmpty()) ui.post { say(results.joinToString("\n"), 90) }
-        }.start()
-    }
-
     /**
      * Opens Garmin Connect's import page in Chrome (the Garmin Connect app itself cannot import activity files: it
-     * treats a .fit as a course). The user then picks the exported ride from Downloads. A plain link: no password,
+     * treats a .fit as a course). The user then picks the exported file from Downloads. A plain link: no password,
      * no internet access in this app. Chrome is named explicitly so Garmin's app does not claim the link; without
      * Chrome the default browser is used.
      */
@@ -541,25 +705,6 @@ class MainActivity : Activity() {
                 say("No browser could open the Garmin import page: ${e2.message}", 30)
             }
         }
-    }
-
-    /** Makes the .fit visible in the phone's Downloads folder (Android 10+), ready for upload. */
-    private fun copyToDownloads(src: File): String {
-        if (Build.VERSION.SDK_INT < 29) return "saved in app folder only"
-        val values = android.content.ContentValues().apply {
-            put(android.provider.MediaStore.Downloads.DISPLAY_NAME, src.name)
-            put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
-            put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download")
-        }
-        val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: return "could not write to Downloads"
-        contentResolver.openOutputStream(uri)?.use { o -> src.inputStream().use { it.copyTo(o) } }
-        return "Copied to Downloads/${src.name}"
-    }
-
-    private fun startService() {
-        startForegroundService(Intent(this, RecorderService::class.java))
-        say("connecting...")
     }
 
     companion object {

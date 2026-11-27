@@ -3,4 +3,6 @@
     <!-- Dynastream ANT USB stick 2 (0x1008 = 4104) and ANT USB-m (0x1009 = 4105), vendor 0x0FCF = 4047 -->
     <usb-device vendor-id="4047" product-id="4104" />
     <usb-device vendor-id="4047" product-id="4105" />
+    <!-- WaterRower S4 monitor: Microchip CDC serial, vendor 0x04D8 = 1240, product 0x000A = 10 -->
+    <usb-device vendor-id="1240" product-id="10" />
 </resources>

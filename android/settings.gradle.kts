@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "AntLogger"
+rootProject.name = "MyTraining"
 include(":app")

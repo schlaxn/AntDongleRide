@@ -11,7 +11,7 @@ import android.view.View
  * Base for the live pages. Everything is sized from the view's own width and height (no fixed dp/px),
  * so the pages fill any display without scrolling. Values older than [STALE_MS] show as "-".
  */
-abstract class DashView(context: Context, protected val session: () -> AntSession?) : View(context) {
+abstract class DashView(context: Context, protected val session: () -> Training?) : View(context) {
     // true black background (OLED), light text; left/right colours brightened to read on black
     protected val fg = Color.rgb(235, 235, 235)
     protected val dim = Color.rgb(150, 150, 150)
@@ -33,8 +33,7 @@ abstract class DashView(context: Context, protected val session: () -> AntSessio
     protected fun sBig() = unit() * 4.6f
 
     protected fun v(metric: String, staleMs: Long = STALE_MS): Double? {
-        val p = session()?.live?.get(metric) ?: return null
-        return if (System.currentTimeMillis() - p.second <= staleMs) p.first else null
+        return LiveValues.shared.get(metric, System.currentTimeMillis(), staleMs)
     }
 
     protected fun fmt(x: Double?, digits: Int = 0, unit: String = "") = formatValue(x, digits, unit)

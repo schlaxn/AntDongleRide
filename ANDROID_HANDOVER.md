@@ -1,8 +1,44 @@
-# Android ANT+ logger: handover
+# MyTraining (`android/`, formerly the Android ANT+ logger): handover
 
-Read this first for any work in `android/`. Last updated 7 Nov 2026 (end of the first long session).
+Read this first for any work in `android/`. Last updated 27 Nov 2026.
 How to build, install and debug: see the skill `.claude/skills/android-ant-logger/SKILL.md`
 (a tracked file inside the otherwise git-ignored `.claude/`).
+
+## 0. MyTraining: one app for rower, ANT+ and heart rate (27 Nov 2026)
+The ANT+ logger and the BLE sensor sim (`sensorsim/`) are merged here. Application id `app.mytraining` (Kotlin package is still
+`app.antlogger`). The user uninstalled both old apps first. Decisions by the user:
+- **Mode follows the one USB port**, fixed for the whole session (`Mode`): WaterRower S4 -> rower; ANT+ stick -> ANT+; nothing ->
+  simulation. A source that goes away leaves a gap; it is never replaced by simulated values.
+- **Broadcast over Bluetooth only in rower and simulation mode** (FTMS rower + Cycling Power). With the stick the app only listens.
+- **Bike profile kept** for rower and simulation: Cycling Power only, speed factor (1/2 to 2) and cadence factor. The factors are
+  **applied to the bike broadcast only** (`BikePose`); the rower profile broadcasts the measured values. **The `.fit` always holds the
+  measured values** (real or simulated), never the factored ones.
+- **Heart rate from the watch over Bluetooth** (`HeartRateClient`, service 0x180D) in every mode, and from ANT+ in ANT+ mode; a setting
+  picks which wins when both deliver. The only write to a Bluetooth sensor is the notification switch (`HeartRate.requireNotifyOnly`).
+- **Recording can only start with a live heart rate** (ANT+ or Bluetooth, every mode; the user's rule: a session without it
+  is useless for analysis), and simulated sessions are recorded too (file names `sim_...`, rower `row_...`, ANT+ `ride_...`).
+- Recording (all modes): `RideLog` writes `samples_<time>_<kind>.csv.part`, flushed every second, renamed to `.csv` on stop; a
+  leftover `.part` is exported at the next app start. `FitExporter`: 1 Hz records, lap and session totals and averages, sport
+  rowing/indoor (rower, simulation) or cycling/indoor (ANT+), strokes as total cycles, copy in Downloads. ANT+ mode also writes the
+  raw `capture_<time>.csv` with ride markers for the analysis scripts. The old re-export from the raw capture (`CaptureReader`) is gone.
+- Not carried over from the sim: the optional Rower Data field checkboxes (the base layout is always sent) and its own `.fit` writer.
+- `TrainingService` owns a `Training` (source, heart rate, `Broadcaster`, recording). 
+- **Verified on the phone (27 Nov):** unit tests (87), simulation session, heart rate from the Forerunner 265 over Bluetooth, and the
+  user's Garmin Connect import test of a simulated recording (reported OK). **Not yet:** MyWhoosh with this app, the USB rower
+  (never tested on the phone), an ANT+ session with this app.
+- **Watch heart rate pitfall:** at first the A33 connected (over the link it already holds to the watch for Garmin Connect),
+  the watch accepted the notification switch (status 0) and sent **nothing**, while a laptop connected to the same broadcast
+  received readings. After repeated retries (the user asked about restarting the broadcast then; whether they did is not recorded)
+  data arrived, and after a reinstall it arrived at once. Cause not established. If it sticks: restart the broadcast on the watch.
+  The client reconnects after 15 s without a reading.
+- The watch is connected while the app is on screen (`Watch`), and throughout a session.
+- The monitor fill setting is part of the measurement: it changes the watts shown, broadcast **and recorded**.
+- `sensorsim/` stays until the hardware tests pass, then it is to be deleted (its findings: `SENSORSIM_HANDOVER.md`, still valid for
+  MyWhoosh, the WaterRower and the Bluetooth advertising pitfalls).
+- The Forerunner 265 receiving the phone as a trainer is ruled out by the user (27 Nov, their search: it only takes trainers over ANT+
+  FE-C; not verified here).
+
+Sections 1-7 below describe the ANT+ part as it was on 7 Nov; where they differ, section 0 wins.
 
 ## 1. Goal
 A standalone Android app that records every ANT+ signal through an ANT USB stick on an OTG adapter, on a non-rooted

@@ -41,6 +41,8 @@ object Metrics {
     const val HW_REV = "hardware_revision"
     const val SW_VER = "software_version"
     const val SERIAL = "serial_number"
+    const val STROKES = "stroke_count" // rowing: strokes since the recording started
+    const val TIMER = "recording_s" // written once a second while recording: seconds since the start
 
     /** Force-angle metrics per side: fa_<left|right>_<field>; angles in degrees, torque in Nm. */
     fun fa(side: String, field: String) = "fa_${side}_$field"
@@ -243,76 +245,6 @@ class SensorTracker(@Volatile var wheelM: Double = 2.105) {
                     }
                     lastBeat[devNum] = intArrayOf(count, time)
                 }
-            }
-        }
-        return out
-    }
-}
-
-/**
- * Reads the raw capture CSV into samples. Lines are `ts_ms,hex` per ANT frame (`ts_ms,hex,T` = frame we
- * sent) or markers: `ts_ms,RIDE_START`, `ts_ms,RIDE_STOP`, `ts_ms,WHEEL_MM,<mm>`. When a ride start marker
- * exists, only samples from it up to the stop marker are returned; old captures without markers are
- * returned whole.
- */
-object CaptureReader {
-    /** The latest ride in a capture: when it started (null = no ride marker) and whether it was stopped. */
-    class RideInfo(val startMs: Long?, val finished: Boolean)
-
-    fun rideInfo(lines: Sequence<String>): RideInfo {
-        var start: Long? = null
-        var finished = false
-        for (line in lines) {
-            val parts = line.split(',')
-            if (parts.size != 2) continue
-            when (parts[1].trim()) {
-                "RIDE_START" -> { start = parts[0].toLongOrNull() ?: continue; finished = false }
-                "RIDE_STOP" -> if (start != null) finished = true
-            }
-        }
-        return RideInfo(start, finished)
-    }
-
-    fun read(lines: Sequence<String>): List<Sample> {
-        val all = lines.toList()
-        var start = Long.MIN_VALUE
-        var stop = Long.MAX_VALUE
-        var wheelM = 2.105
-        for (line in all) {
-            val parts = line.split(',')
-            if (parts.size < 2) continue
-            val ts = parts[0].toLongOrNull() ?: continue
-            when (parts[1].trim()) {
-                "RIDE_START" -> { start = ts; stop = Long.MAX_VALUE } // the latest ride wins
-                "RIDE_STOP" -> stop = ts
-                "WHEEL_MM" -> parts.getOrNull(2)?.trim()?.toDoubleOrNull()?.let { wheelM = it / 1000.0 }
-            }
-        }
-        val tracker = SensorTracker(wheelM)
-        val out = ArrayList<Sample>()
-        val last = HashMap<String, ByteArray>()
-        for (line in all) {
-            val parts = line.split(',')
-            if (parts.size == 2 && parts[1].trim() == "RIDE_START") tracker.requestDistanceReset()
-            if (parts.size != 2) continue // 3 parts = frame we sent (T) or a marker with a value
-            val ts = parts[0].toLongOrNull() ?: continue
-            val hex = parts[1].trim()
-            if (hex.length < 10 || hex.length % 2 != 0) continue // truncated tail line
-            val raw = try {
-                ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-            } catch (_: NumberFormatException) {
-                continue
-            }
-            for (f in FrameParser().feed(raw)) {
-                val b = Decoder.broadcast(f) ?: continue
-                val page = b.payload[0].toInt() and 0xFF
-                if (b.devType == Decoder.DEV_POWER && page in Decoder.DEDUPED_POWER_PAGES) {
-                    val key = "${b.devNum}:$page"
-                    if (last[key]?.contentEquals(b.payload) == true) continue
-                    last[key] = b.payload
-                }
-                val samples = tracker.decode(ts, b.devType, b.devNum, b.payload)
-                if (ts in start..stop) out += samples // decode always, so counters stay in step
             }
         }
         return out

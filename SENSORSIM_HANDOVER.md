@@ -1,5 +1,8 @@
 # BLE Sensor Sim (`sensorsim/`): handover
 
+**27 Nov 2026: the app is merged into `android/` (MyTraining, see `ANDROID_HANDOVER.md` section 0).** Do new work there. This folder
+stays only until MyTraining has passed its hardware tests; the findings below remain valid.
+
 Last updated 27 Nov 2026. Read this first for any work in `sensorsim/`. Build/install workflow is the same as for `android/`
 (see `.claude/skills/android-ant-logger/SKILL.md`; adb over Wi-Fi, JDK 17, same Gradle/AGP/Kotlin versions, no AndroidX).
 Wi-Fi adb on the A33 now uses Android's own Wireless debugging (pairing code once, then a connect port that changes whenever Wireless

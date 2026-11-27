@@ -12,7 +12,7 @@ import android.graphics.RectF
  * Only what matters while riding; battery and the pedals' own settings are on the Setup page.
  * Laid out in fractions of the view size with large text.
  */
-class LiveView(context: Context, session: () -> AntSession?) : DashView(context, session) {
+class LiveView(context: Context, session: () -> Training?) : DashView(context, session) {
 
     /** Crank diagram: 0 deg at the top, clockwise. Positive-torque window (faded) and peak window (solid). */
     private fun crank(c: Canvas, title: String, side: String, color: Int, cx: Float, cy: Float, r: Float) {

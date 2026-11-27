@@ -3,7 +3,10 @@ name: android-ant-logger
 description: Build, test, install, debug, release or extend the Android ANT+ logger in android/ (Kotlin, ANT USB stick over OTG, FIT export). Use when asked to change the Android app, analyse a capture from the phone, install on the phone, make a signed APK, or decode more ANT+ pages. Holds the hard rules, the Windows/adb workflow and the pitfalls found the hard way.
 ---
 
-# Android ANT+ logger: how to work on it
+# MyTraining (formerly the Android ANT+ logger): how to work on it
+
+Since 27 Nov 2026 the app is MyTraining, application id `app.mytraining`, Kotlin package still `app.antlogger`
+(start it with `am start -W -n app.mytraining/app.antlogger.MainActivity`). See `ANDROID_HANDOVER.md` section 0.
 
 Read `ANDROID_HANDOVER.md` (repo root) first for status and open items, then this file for the how.
 
@@ -46,17 +49,17 @@ cd E:\jschlager\Documents\Projects\AntDongle\android
 .\gradlew.bat testDebugUnitTest assembleDebug
 # results: app\build\test-results\testDebugUnitTest\*.xml  (32 tests at last update: 5 AntProtocolTest, 27 DecoderFitTest)
 # is a session running?  0 = idle, safe to install
-adb -s <ip>:5555 shell "dumpsys activity services app.antlogger | grep -c ServiceRecord"
+adb -s <ip>:5555 shell "dumpsys activity services app.mytraining | grep -c ServiceRecord"
 adb -s <ip>:5555 install -r app\build\outputs\apk\debug\app-debug.apk
-adb -s <ip>:5555 shell am start -W -n app.antlogger/.MainActivity
+adb -s <ip>:5555 shell am start -W -n app.mytraining/app.antlogger.MainActivity
 ```
 Run the unit tests before every commit. Hand-compute test bytes from the spec tables; do not derive them from the code.
 
 ## Looking at the phone and its data
 - Screenshot (binary redirect needs cmd): `cmd /c "adb -s <ip>:5555 exec-out screencap -p > E:\...\.claude\tmp\x.png"`, then Read it.
   Screenshot pixels are 1080x2400; the Read tool shows them scaled by 1.2 (multiply coordinates by 1.2 for `adb shell input tap`).
-- App files: `/sdcard/Android/data/app.antlogger/files/` has `capture_<time>.csv` (raw log), `samples_<time>.csv` (decoded, per ride)
-  and `ride_<ridestart>.fit`; Downloads gets a copy of each `.fit`. `adb pull` works. `run-as app.antlogger cat shared_prefs/settings.xml` works (debug build).
+- App files: `/sdcard/Android/data/app.mytraining/files/` has `capture_<time>.csv` (raw log), `samples_<time>.csv` (decoded, per ride)
+  and `ride_<ridestart>.fit`; Downloads gets a copy of each `.fit`. `adb pull` works. `run-as app.mytraining cat shared_prefs/settings.xml` works (debug build).
 - Capture format: `ts_ms,<raw ANT frame hex>`; `ts_ms,<hex>,T` = a frame WE sent to the stick; markers `ts,RIDE_START`, `ts,RIDE_STOP`, `ts,WHEEL_MM,<mm>`.
   Analyse with `python -I` (frame = A4 LEN ID DATA CHK; msg 0x4E broadcast with extended data: byte 9 flag 0x80, devnum bytes 10-11, devtype 12).
 - Reports from a pulled ride: `python -I android/analysis/make_report.py <data folder>` and `make_sets.py <data folder> --easy=MM:SS-MM:SS` (work repetitions vs one easy
