@@ -91,7 +91,7 @@ Two pages (Setup, Live), swipe or tabs, no scrolling, everything scaled from the
 true black theme, status banner on top of both pages (connection, REC time, HR, power, speed), controls right under the banner, one dual-use
 Start/STOP recording button on Setup (heart rate required to start, cadence/speed optional), no Stop button on Live, `.fit` exported automatically
 when a recording stops and named after the ride start, a Setup button opens Garmin's import page in Chrome, unfinished rides exported at the next app start, "Dim screen when idle" checkbox (15 s, a touch
-restores and is swallowed), portrait only, Disconnect disabled while recording.
+restores and is swallowed), landscape only (either way round, user's wish of 27 Nov: USB port position; tabs sit beside the banner, two or three columns per page), Disconnect disabled while recording.
 
 ## Pitfalls (each cost time)
 - Kotlin: do not name view properties `left`/`right` (clash with `View.getLeft()`); in Gradle KTS `java.io.File` does not resolve (`java` is an extension): import it.

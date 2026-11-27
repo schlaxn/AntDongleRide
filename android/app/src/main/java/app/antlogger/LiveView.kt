@@ -7,8 +7,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 
 /**
- * Live page: power, cadence, left/right balance and per-pedal watts, torque effectiveness, pedal
- * smoothness, power phase (one crank diagram per pedal), platform center offset and rider position.
+ * ANT+ live page in three columns: power, heart rate, cadence and rider position; left/right balance, per-pedal
+ * watts, torque effectiveness and pedal smoothness; power phase (one crank diagram per pedal) and platform center offset.
  * Only what matters while riding; battery and the pedals' own settings are on the Setup page.
  * Laid out in fractions of the view size with large text.
  */
@@ -65,69 +65,70 @@ class LiveView(context: Context, session: () -> Training?) : DashView(context, s
         }
     }
 
+    override fun unit() = minOf(width / 60f, height / 18f)
+
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        val pad = w * 0.04f
-        val bw = w - 2 * pad
-        val half = (bw - w * 0.04f) / 2
-        val xr = pad + half + w * 0.04f
+        val pad = w * 0.018f
+        val cw = (w - 4 * pad) / 3          // column width
+        val x2 = 2 * pad + cw
+        val x3 = 3 * pad + 2 * cw
+        val half = (cw - pad) / 2
 
-        // row 1: power and heart rate, row 2: cadence and rider position
-        bigValue(c, fmt(v(Metrics.POWER)), "W", pad, h * 0.100f, maxWidth = w * 0.46f)
+        // column 1: power, heart rate, cadence, rider position
+        bigValue(c, fmt(v(Metrics.POWER)), "W", pad, h * 0.24f, maxWidth = cw)
         val hr = v(Metrics.HEART_RATE)
-        bigValue(c, fmt(hr), "bpm", w * 0.52f, h * 0.100f, if (hr == null) warn else fg, w * 0.44f)
-        bigValue(c, fmt(v(Metrics.CADENCE)), "rpm", pad, h * 0.190f, maxWidth = w * 0.46f)
+        bigValue(c, fmt(hr), "bpm", pad, h * 0.50f, if (hr == null) warn else fg, cw)
+        bigValue(c, fmt(v(Metrics.CADENCE)), "rpm", pad, h * 0.76f, maxWidth = cw)
         val posText = when (v(Metrics.RIDER_POSITION)?.toInt()) {
             0 -> "seated"; 1 -> "to seated"; 2 -> "standing"; 3 -> "to standing"; else -> "-"
         }
-        label(c, "Rider position", w * 0.52f, h * 0.152f, sSmall(), dim)
-        label(c, posText, w * 0.52f, h * 0.190f, sMed())
+        label(c, "Rider position", pad, h * 0.86f, sSmall(), dim)
+        label(c, posText, pad, h * 0.96f, sMed())
 
-        // balance and per-pedal watts
+        // column 2: balance and per-pedal watts, torque effectiveness, pedal smoothness
         val r = v(Metrics.BALANCE_RIGHT)
-        label(c, "Balance L / R", pad, h * 0.240f, sSmall(), dim)
-        val bt = h * 0.247f
-        val bh = h * 0.040f
+        label(c, "Balance L / R", x2, h * 0.08f, sSmall(), dim)
+        val bt = h * 0.11f
+        val bh = h * 0.12f
         fill.color = track
-        c.drawRoundRect(RectF(pad, bt, pad + bw, bt + bh), bh / 4, bh / 4, fill)
+        c.drawRoundRect(RectF(x2, bt, x2 + cw, bt + bh), bh / 4, bh / 4, fill)
         if (r != null) {
-            val lw = bw * ((100 - r) / 100).toFloat()
+            val lw = cw * ((100 - r) / 100).toFloat()
             fill.color = colL
-            c.drawRoundRect(RectF(pad, bt, pad + lw, bt + bh), bh / 4, bh / 4, fill)
+            c.drawRoundRect(RectF(x2, bt, x2 + lw, bt + bh), bh / 4, bh / 4, fill)
             fill.color = colR
-            c.drawRoundRect(RectF(pad + lw, bt, pad + bw, bt + bh), bh / 4, bh / 4, fill)
-            label(c, "L ${fmt(100 - r, 0, " %")}", pad + bh * 0.3f, bt + bh * 0.70f, sMed(), Color.BLACK)
-            label(c, "R ${fmt(r, 0, " %")}", pad + bw - bh * 0.3f, bt + bh * 0.70f, sMed(), Color.BLACK, Paint.Align.RIGHT)
+            c.drawRoundRect(RectF(x2 + lw, bt, x2 + cw, bt + bh), bh / 4, bh / 4, fill)
+            label(c, "L ${fmt(100 - r, 0, " %")}", x2 + bh * 0.2f, bt + bh * 0.70f, sMed(), Color.BLACK)
+            label(c, "R ${fmt(r, 0, " %")}", x2 + cw - bh * 0.2f, bt + bh * 0.70f, sMed(), Color.BLACK, Paint.Align.RIGHT)
         } else {
-            label(c, "-", pad + bw / 2, bt + bh * 0.70f, sMed(), dim, Paint.Align.CENTER)
+            label(c, "-", x2 + cw / 2, bt + bh * 0.70f, sMed(), dim, Paint.Align.CENTER)
         }
         val pw = v(Metrics.POWER)
         val lWatts = if (pw != null && r != null) pw * (100 - r) / 100 else null
         val rWatts = if (pw != null && r != null) pw * r / 100 else null
-        label(c, "L ${fmt(lWatts, 0, " W")}", pad, h * 0.327f, sMed(), colL)
-        label(c, "R ${fmt(rWatts, 0, " W")}", pad + bw, h * 0.327f, sMed(), colR, Paint.Align.RIGHT)
+        label(c, "L ${fmt(lWatts, 0, " W")}", x2, h * 0.37f, sMed(), colL)
+        label(c, "R ${fmt(rWatts, 0, " W")}", x2 + cw, h * 0.37f, sMed(), colR, Paint.Align.RIGHT)
 
-        // torque effectiveness and pedal smoothness
-        bar(c, "Torque eff. L", v(Metrics.TE_LEFT), colL, pad, h * 0.385f, half)
-        bar(c, "Torque eff. R", v(Metrics.TE_RIGHT), colR, xr, h * 0.385f, half)
+        val x2r = x2 + half + pad
+        bar(c, "Torque eff. L", v(Metrics.TE_LEFT), colL, x2, h * 0.56f, half)
+        bar(c, "Torque eff. R", v(Metrics.TE_RIGHT), colR, x2r, h * 0.56f, half)
         val comb = v(Metrics.PS_COMBINED)
         if (comb != null && v(Metrics.PS_LEFT) == null && v(Metrics.PS_RIGHT) == null) {
-            bar(c, "Pedal smoothness (combined)", comb, fg, pad, h * 0.450f, bw)
+            bar(c, "Pedal smoothness (combined)", comb, fg, x2, h * 0.78f, cw)
         } else {
-            bar(c, "Pedal smooth. L", v(Metrics.PS_LEFT), colL, pad, h * 0.450f, half)
-            bar(c, "Pedal smooth. R", v(Metrics.PS_RIGHT), colR, xr, h * 0.450f, half)
+            bar(c, "Pedal smooth. L", v(Metrics.PS_LEFT), colL, x2, h * 0.78f, half)
+            bar(c, "Pedal smooth. R", v(Metrics.PS_RIGHT), colR, x2r, h * 0.78f, half)
         }
 
-        // power phase
-        label(c, "Power phase (solid = peak torque)", pad, h * 0.515f, sSmall(), dim)
-        val cr = minOf(w * 0.20f, h * 0.072f)
-        val cy = h * 0.515f + sSmall() * 1.0f + cr + sSmall() * 0.7f
-        crank(c, "L", "left", colL, w * 0.27f, cy, cr)
-        crank(c, "R", "right", colR, w * 0.73f, cy, cr)
-
-        // platform center offset
-        pco(c, "PCO left", v(Metrics.PCO_LEFT), colL, pad, h * 0.88f, half)
-        pco(c, "PCO right", v(Metrics.PCO_RIGHT), colR, xr, h * 0.88f, half)
+        // column 3: power phase and platform center offset
+        label(c, "Power phase (solid = peak torque)", x3, h * 0.08f, sSmall(), dim)
+        val cr = minOf(cw * 0.21f, h * 0.22f)
+        val cy = h * 0.11f + cr + sSmall() * 0.5f
+        crank(c, "L", "left", colL, x3 + cw * 0.25f, cy, cr)
+        crank(c, "R", "right", colR, x3 + cw * 0.75f, cy, cr)
+        pco(c, "PCO left", v(Metrics.PCO_LEFT), colL, x3, h * 0.84f, half)
+        pco(c, "PCO right", v(Metrics.PCO_RIGHT), colR, x3 + half + pad, h * 0.84f, half)
     }
 }

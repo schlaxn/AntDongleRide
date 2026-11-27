@@ -29,8 +29,8 @@ How it is enforced:
   smoothness 0x13, battery) need no enabling. An earlier version that sent the enable command exists in git
   history (commit b7fda8d) and was removed on purpose.
 
-Status: unit tests, build and app start verified. The merged app's sessions, Bluetooth heart rate and the rower over
-USB are not yet verified on hardware; of the ANT+ side, heart rate and pedals worked in the earlier ANT+ logger.
+Status: simulation, rower sessions over USB and Bluetooth heart rate verified on the phone. Not yet verified with this
+app: MyWhoosh and the ANT+ stick (heart rate and pedals worked in the earlier ANT+ logger).
 
 ## What it does
 | USB port | Recorded | Heart rate | Bluetooth broadcast |
@@ -39,7 +39,7 @@ USB are not yet verified on hardware; of the ANT+ side, heart rate and pedals wo
 | ANT+ stick | power, cadence, speed, pedal dynamics | ANT+ or Bluetooth | none |
 | nothing | simulated pace and stroke rate | Bluetooth | rower (FTMS + power) or bike |
 
-- Two pages (swipe or tabs), no scrolling, everything scaled to the display, portrait, true-black theme: **Setup**
+- Landscape (either way round). Two pages (swipe or tabs), no scrolling, everything scaled to the display, true-black theme: **Setup**
   (start the session, heart rate watch, mode settings, messages) and **Live** (start/stop recording, values, sliders
   for rower and simulation; pedal dashboard for ANT+).
 - **Bike profile** (rower and simulation): broadcasts only Cycling Power, speed x speed factor (1/2 to 2) and stroke
@@ -47,6 +47,10 @@ USB are not yet verified on hardware; of the ANT+ side, heart rate and pedals wo
 - Recording starts only with a live heart rate, from ANT+ or Bluetooth. `samples_<time>_<kind>.csv` is written every second (`.part` while recording) and
   exported on stop to `row_`, `ride_` (ANT+) or `sim_<time>.fit`, copied to Downloads. Dropouts stay gaps. A recording
   that was never stopped is exported at the next app start.
+- Rower power reacts within a few seconds: the cube law applied moment by moment over the last stroke (as the monitor
+  does), plus the energy going into (or coming out of) the spinning water, calmed while it stays steady. Speed stays
+  smoothed.
+- Rower mode keeps every monitor line in `s4_<time>.csv`.
 - ANT+ mode also keeps the raw `capture_<time>.csv` (`ts_ms,<raw ANT frame hex>` with ride and wheel markers) for the
   scripts in `analysis/`. Files are in `Android/data/app.mytraining/files/`.
 - Watchdog: if the ANT+ stick restarts itself, channels are re-configured.

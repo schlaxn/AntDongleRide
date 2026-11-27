@@ -2,13 +2,16 @@ package app.antlogger
 
 import android.content.Context
 import android.hardware.usb.UsbManager
+import java.io.File
+import java.io.Writer
 
 /**
  * Reads the WaterRower S4 monitor on its own thread and feeds the lines to a [S4Decoder]. Finds the monitor, opens it
  * (the user must have granted USB permission in the app), sends the USB handshake and then only listens. When the
  * monitor is unplugged or fails, it waits and tries again.
  */
-class RowerLink(private val ctx: Context, private val decoder: S4Decoder) {
+class RowerLink(private val ctx: Context, private val decoder: S4Decoder, private val rawLog: File) {
+    private var raw: Writer? = null   // `epoch_ms,line` for everything received; reader thread only
     @Volatile var status = "USB rower: starting"
         private set
     @Volatile private var running = false
@@ -37,6 +40,16 @@ class RowerLink(private val ctx: Context, private val decoder: S4Decoder) {
     }
 
     private fun loop() {
+        try {
+            raw = rawLog.bufferedWriter()
+            connectLoop()
+        } finally {
+            raw?.close()
+            raw = null
+        }
+    }
+
+    private fun connectLoop() {
         val mgr = ctx.getSystemService(UsbManager::class.java)
         while (running) {
             val dev = UsbS4.find(mgr)
@@ -73,7 +86,12 @@ class RowerLink(private val ctx: Context, private val decoder: S4Decoder) {
                 bytes += n
                 lastData = nowSec()
                 lastDataSec = lastData
-                for (line in splitter.feed(buf, n)) decoder.onLine(line, lastData)
+                val epoch = System.currentTimeMillis()
+                for (line in splitter.feed(buf, n)) {
+                    decoder.onLine(line, lastData)
+                    raw?.write("$epoch,$line\n")
+                }
+                raw?.flush()
                 status = "USB rower: streaming"
             } else {
                 if (!mgr.deviceList.containsKey(link.device.deviceName)) { status = "USB rower: unplugged"; lastDataSec = 0.0; return }

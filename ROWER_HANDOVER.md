@@ -309,3 +309,44 @@ Not yet built (from the plan):
 - Don't ask for more rowing without a reason. The user has said they are done for the day.
 - Don't publish artifacts. The timer and counter pages are local files in the scratch folder.
 - Never ask the rower to type values while rowing. Detection is automatic, and the rower is assumed to hold the demanded speed.
+
+## Power that follows effort: the tank's inertia (27 Nov 2026, in MyTraining; the laptop app is unchanged)
+Goal: power rises as soon as the effort does, on screen, in the recording and in the broadcast, for power-based training.
+
+### Physics
+- Input power goes into water drag or into the energy of the spinning system: `P = c (v^3 + D v dv/dt)`, c the cube-law constant,
+  v in m/s, **D = 12.2 m** (the inertia as a length; the equivalent mass c * D scales with whatever c is taken as true).
+- **The water in the tank was never changed** (user): captures at monitor setting 17 L and 19 L differ only in that setting. There is
+  one drag and one inertia for this water level; results at both settings are repeats, not a test of fill dependence. After a change
+  of the real water level, measure D again.
+- **How D was found:** without input `m v dv/dt = -c v^3`, so `x(t) = D ln(1 + v0 t / D)`; fitted to the raw captures
+  (`rower/measurements/captures/`, one message = 25 ms above about 1 m/s). Long coasts after the last stroke: D = 12.25 (17 L setting,
+  n=6) and 12.32 (19 L, n=5), fit rms about 2 cm. Recoveries between strokes: 11.8 (n=225) and 12.4 (n=83), quartiles about +-10 %;
+  slow recoveries (from under 2.5 m/s) scatter widely. Deceleration goes as v^2.11 (theory 2).
+
+### As built (`rowPower` and `PowerCalm` in `android/.../S4.kt`)
+- `P = c (mean(s^3) + D (v^2 - u^2) / (2 T))`, never below 0: s = speed over 0.2 s, v and u = mean speed over the latest window and
+  the one before, T = the last stroke's duration. Time base: one message = 25 ms; empty periods are filled in from the arrival clock
+  after 0.5 s. Speed on screen and in the file stays the 15 s adaptive average (the user's wish); distance stays ticks.
+- **The steady term is the cube law applied moment by moment**, because that is what the monitor shows: the speed swings widely
+  within a stroke, and `c mean(v)^3` reads several percent below the monitor.
+- **Calming** (`PowerCalm`): a 4 s average that keeps moving; a change over 25 % is taken after 1 s and then followed directly for
+  3 s; one over 10 % at once when it lasts 4 s on the same side.
+- **Why window means for the inertia term** (6 steady 20 s stretches of the old captures, earlier steady term; wobble = sd/mean,
+  jumps = 90th percentile change per 0.25 s; time to 85 % of a simulated 100 -> 200 W step):
+
+  | Variant | wobble | jumps | 85 % |
+  |---|---|---|---|
+  | end speeds (0.2 s), 1 stroke | 6.5 % | 10.2 % | 1.7 s |
+  | end speeds (0.5 s), 1 stroke | 5.9 % | 6.4 % | 1.7 s |
+  | window means, 1 stroke (built) | 5.9 % | 3.5 % | 2.5 s |
+  | window means, 2 strokes, half lag | 4.4 % | 2.1 % | 4.5 s |
+  | no inertia, 1 stroke mean | 3.2 % | 2.0 % | 3.2 s |
+
+### Verification and limits
+- Rowed against the monitor on the phone: steady easy and hard rowing agree within a few watts (the monitor itself moves by a few),
+  big steps show within about 2 s, and the user is satisfied. The readings are in the private notes.
+- Single weaker strokes are real in the tick data (no lost messages); the calming shows them only in part.
+- **Not verified:** absolute watts (c is the monitor's display law, no force measurement) and the drag during the drive.
+- **Tuning:** every rower session keeps all monitor lines in `s4_<time>.csv` (`epoch_ms,line`) next to the recordings, so it can be
+  replayed offline. Analysis scripts: `.claude/tmp/inertia/`, `.claude/tmp/ride*/` (git-ignored).

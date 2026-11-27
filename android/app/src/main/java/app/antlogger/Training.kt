@@ -52,13 +52,19 @@ class Training(private val ctx: Context, val mode: Mode, private val main: Handl
         live.clear() // nothing left over from an earlier session; the heart rate is back within a second
         live.preferBleHr = Controls.preferBleHr
         when (mode) {
-            Mode.ROWER -> rower = RowerLink(ctx, decoder).also { it.start() }
+            Mode.ROWER -> rower = RowerLink(ctx, decoder, rawRowerFile()).also { it.start() }
             Mode.ANT -> startAnt()
             Mode.SIM -> {}
         }
         if (mode.broadcasts) broadcaster = Broadcaster(ctx, Controls.bike, main).also { it.start() }
         Watch.session(ctx, ::accept)
         main.post(ticker)
+    }
+
+    /** Every line the monitor sends is kept, so the power calculation can be checked and tuned afterwards. */
+    private fun rawRowerFile(): File {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        return File(ctx.getExternalFilesDir(null), "s4_$stamp.csv")
     }
 
     private fun startAnt() {
@@ -104,10 +110,10 @@ class Training(private val ctx: Context, val mode: Mode, private val main: Handl
             if (rower?.streaming != true) {
                 // no data from the monitor: nothing is recorded (a gap), and the broadcast shows standing still
                 broadcaster?.send(m.copy(speedMps = 0.0, strokeRateSpm = 0.0, powerW = 0), 1.0, Controls.cadenceFactor,
-                    Controls.fillLitres, TICK_MS.toDouble())
+                    TICK_MS.toDouble())
                 return
             }
-            m.copy(powerW = rowingPowerW(m.speedMps, Controls.fillLitres))
+            m // smoothed speed; power over the last stroke, with the tank's inertia
         } else {
             val t = if (Controls.paused) Targets(0.0, 0.0) else Targets(500.0 / Controls.paceS, Controls.strokeRate)
             manual.advance(t, TICK_MS.toDouble(), Controls.fillLitres)
@@ -117,7 +123,7 @@ class Training(private val ctx: Context, val mode: Mode, private val main: Handl
         if (tick % 4 == 0) {
             accept(rowingSamples(now, if (mode == Mode.ROWER) Source.ROWER else Source.SIM, real, totals))
         }
-        broadcaster?.send(real, Controls.speedFactor, Controls.cadenceFactor, Controls.fillLitres, TICK_MS.toDouble())
+        broadcaster?.send(real, Controls.speedFactor, Controls.cadenceFactor, TICK_MS.toDouble())
     }
 
     /** Starts a recording; refused without a live heart rate. */

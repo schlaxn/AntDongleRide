@@ -108,8 +108,8 @@ fun rowingSamples(tsMs: Long, source: Int, real: RowSnapshot, totals: RowTotals)
 
 /**
  * The bike profile: what is BROADCAST while rowing, so that a bike app can be ridden on a rowing machine. The speed
- * factor scales the measured speed (the power follows with its cube), the cadence is the stroke rate times the cadence
- * factor. None of this is ever recorded.
+ * factor stands for a faster boat: the measured power is multiplied by its cube. The cadence is the stroke rate times
+ * the cadence factor. None of this is ever recorded.
  */
 class BikePose {
     class Values(val powerW: Int, val cadence: Double, val crankRevs: Long, val crankTicks: Int)
@@ -117,10 +117,11 @@ class BikePose {
     private var crank = RevCounter()
     private var clockMs = 0.0
 
-    fun advance(real: RowSnapshot, speedFactor: Double, cadenceFactor: Double, fillLitres: Double, dtMs: Double): Values {
+    fun advance(real: RowSnapshot, speedFactor: Double, cadenceFactor: Double, dtMs: Double): Values {
         val cadence = real.strokeRateSpm * cadenceFactor
         clockMs += dtMs
         crank.advance(cadence / 60.0, clockMs, dtMs)
-        return Values(rowingPowerW(real.speedMps * speedFactor, fillLitres), cadence, crank.count, crank.eventTicks)
+        val power = (real.powerW * speedFactor.pow(3)).roundToInt()
+        return Values(power, cadence, crank.count, crank.eventTicks)
     }
 }

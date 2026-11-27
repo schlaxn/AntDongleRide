@@ -33,9 +33,9 @@ class Broadcaster(private val ctx: Context, val bike: Boolean, private val main:
     }
 
     /** Called every tick (4 Hz) with the measured values: Cycling Power every time, Rower Data once a second. */
-    fun send(real: RowSnapshot, speedFactor: Double, cadenceFactor: Double, fillLitres: Double, dtMs: Double) {
+    fun send(real: RowSnapshot, speedFactor: Double, cadenceFactor: Double, dtMs: Double) {
         if (bike) {
-            val v = pose.advance(real, speedFactor, cadenceFactor, fillLitres, dtMs)
+            val v = pose.advance(real, speedFactor, cadenceFactor, dtMs)
             power.send(Ble.cpsMeasurement(v.powerW, v.crankRevs, v.crankTicks))
             sent = "as a bike: ${v.powerW} W, %.0f rpm".format(v.cadence)
         } else {

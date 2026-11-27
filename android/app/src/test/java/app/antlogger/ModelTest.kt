@@ -34,9 +34,9 @@ class ModelTest {
     @Test fun bikePoseScalesOnlyWhatIsSent() {
         val real = row(4.0, 20.0)
         val pose = BikePose()
-        var v = pose.advance(real, 1.5, 3.5, 17.0, 1000.0)
-        repeat(30) { v = pose.advance(real, 1.5, 3.5, 17.0, 1000.0) }
-        assertEquals(384, v.powerW)          // 1.78 x 6^3 = 384.48
+        var v = pose.advance(real, 1.5, 3.5, 1000.0)
+        repeat(30) { v = pose.advance(real, 1.5, 3.5, 1000.0) }
+        assertEquals(385, v.powerW)          // the measured 114 W x 1.5^3 = 384.75
         assertEquals(70.0, v.cadence, 1e-9)  // 20 x 3.5
         assertEquals(36L, v.crankRevs)       // 31 s at 70 rpm = 36.2 revolutions
         assertEquals(4.0, real.speedMps, 0.0)

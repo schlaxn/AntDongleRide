@@ -40,11 +40,12 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Two pages, swipe or tap the tabs, no scrolling, everything sized from the display:
+ * Landscape (either way round: the USB port is on a short side). Two pages, swipe or tap the tabs, no scrolling,
+ * everything sized from the display:
  *  - Setup: start the session, heart rate watch, settings of the mode, messages.
- *  - Live: the Start/Stop recording button, the values and (rower, simulation) the sliders.
+ *  - Live: the Start/Stop recording button, the values and (rower, simulation) the sliders beside them.
  * The mode follows what is plugged into the USB port: WaterRower, ANT+ stick, or nothing (simulation). A status strip
- * on top of both pages shows the mode, recording time, heart rate, power and speed.
+ * on top of both pages shows the mode, recording time, heart rate, power and speed; the page tabs sit next to it.
  */
 class MainActivity : Activity() {
     private lateinit var usbManager: UsbManager
@@ -62,12 +63,13 @@ class MainActivity : Activity() {
     private lateinit var infoText: TextView
     private lateinit var pagesView: TextView
     private lateinit var logView: TextView
-    private lateinit var rowSettings: LinearLayout  // rower and simulation: profile and fill level
-    private lateinit var antSettings: LinearLayout  // ANT+: wheel size and heart rate preference
+    private lateinit var fillSetting: LinearLayout  // rower and simulation: the monitor's fill level
+    private lateinit var wheelSetting: LinearLayout // ANT+: wheel size
     private lateinit var profileButton: Button
     private lateinit var hrPreferButton: Button
     private lateinit var antLive: LiveView
     private lateinit var rowPage: LinearLayout
+    private lateinit var sliderColumn: LinearLayout // beside the values; hidden when there is nothing to set
     private lateinit var rowView: RowView
     private lateinit var bikeSliders: LinearLayout
     private lateinit var simSliders: LinearLayout
@@ -158,8 +160,11 @@ class MainActivity : Activity() {
         }
         watchButton.text = if (Controls.hrAddress.isEmpty()) "Heart rate watch: none (tap to choose)"
         else "Heart rate watch: ${Controls.hrName.ifEmpty { Controls.hrAddress }}"
-        rowSettings.visibility = if (mode == Mode.ANT) View.GONE else View.VISIBLE
-        antSettings.visibility = if (mode == Mode.ANT) View.VISIBLE else View.GONE
+        val antMode = mode == Mode.ANT
+        profileButton.visibility = if (antMode) View.GONE else View.VISIBLE
+        fillSetting.visibility = if (antMode) View.GONE else View.VISIBLE
+        hrPreferButton.visibility = if (antMode) View.VISIBLE else View.GONE
+        wheelSetting.visibility = if (antMode) View.VISIBLE else View.GONE
         profileButton.isEnabled = s == null // the Bluetooth sensors are set up at the session start
         profileButton.text = if (Controls.bike) "Broadcast as: BIKE (power + cadence)" else "Broadcast as: ROWER (FTMS + power)"
         hrPreferButton.text = "If both: use ${if (Controls.preferBleHr) "Bluetooth" else "ANT+"} heart rate"
@@ -198,6 +203,7 @@ class MainActivity : Activity() {
         rowPage.visibility = if (mode == Mode.ANT) View.GONE else View.VISIBLE
         bikeSliders.visibility = if (Controls.bike) View.VISIBLE else View.GONE
         simSliders.visibility = if (mode == Mode.SIM) View.VISIBLE else View.GONE
+        sliderColumn.visibility = if (Controls.bike || mode == Mode.SIM) View.VISIBLE else View.GONE
         pauseButton.text = if (Controls.paused) "Resume (standing still now)" else "Pause (stand still)"
         refreshPaceLabel() // its watts depend on the fill setting
         if (mode == Mode.ANT) antLive.invalidate() else rowView.invalidate()
@@ -263,19 +269,25 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.BLACK
 
         val dm = resources.displayMetrics
-        val h = dm.heightPixels.toFloat()
-        val tStrip = h * 0.021f
-        val tBtn = h * 0.022f
+        val h = maxOf(dm.widthPixels, dm.heightPixels).toFloat() // the long side: sizes do not depend on the rotation
+        val tStrip = h * 0.019f
+        val tBtn = h * 0.021f
         val tSmall = h * 0.0165f
         fun Button.dark(size: Float = tBtn): Button {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.rgb(40, 40, 40))
             isAllCaps = false
+            // the weights set the height: the default padding would cut the text off in a low button
+            setPadding(paddingLeft, 0, paddingRight, 0)
+            minHeight = 0
+            minimumHeight = 0
             return this
         }
         fun weight(w: Float, height: Int = 0) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height, w)
-        fun gap(v: View) { (v.layoutParams as LinearLayout.LayoutParams).setMargins(0, (h * 0.004f).toInt(), 0, (h * 0.004f).toInt()) }
+        fun gap(v: View) { (v.layoutParams as LinearLayout.LayoutParams).setMargins(0, (h * 0.003f).toInt(), 0, (h * 0.003f).toInt()) }
+        fun column(w: Float) = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, w)
+        val side = (h * 0.008f).toInt() // space between and beside the columns
         fun small(color: Int = Color.rgb(200, 200, 200), size: Float = tSmall) = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
             setTextColor(color)
@@ -312,7 +324,6 @@ class MainActivity : Activity() {
         strip = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, tStrip)
             gravity = Gravity.CENTER
-            setPadding(0, (h * 0.008f).toInt(), 0, (h * 0.008f).toInt())
             typeface = Typeface.DEFAULT_BOLD
         }
 
@@ -325,7 +336,7 @@ class MainActivity : Activity() {
         }
         // "Dim screen when idle": a checkbox, off by default; a touch brings the brightness back
         val dimCheck = CheckBox(this).apply {
-            text = "Dim screen when idle (touch wakes it)"
+            text = "Dim screen when idle"
             setTextSize(TypedValue.COMPLEX_UNIT_PX, tBtn * 0.8f)
             setTextColor(Color.WHITE)
             isChecked = Controls.prefs(context).getBoolean("dim", false)
@@ -339,13 +350,10 @@ class MainActivity : Activity() {
         profileButton = Button(this).dark(tBtn * 0.85f).apply {
             setOnClickListener { Controls.bike = !Controls.bike; Controls.save(context) }
         }
-        rowSettings = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(profileButton, weight(1f))
-        }
         // the fill level is the only rower setting; it is set before rowing
-        slider(rowSettings, 14, ((Controls.fillLitres - 13.0) * 2).roundToInt(),
-            { "Monitor fill setting: %.1f L (only scales the watts)".format(13.0 + it / 2.0) }) {
+        fillSetting = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        slider(fillSetting, 14, ((Controls.fillLitres - 13.0) * 2).roundToInt(),
+            { "Monitor fill setting: %.1f L".format(13.0 + it / 2.0) }) {
             Controls.fillLitres = 13.0 + it / 2.0
         }
 
@@ -355,6 +363,8 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             setText(Controls.wheelMm.toString())
             gravity = Gravity.CENTER
+            // keep the page visible while typing: no full-screen keyboard editor in landscape
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun afterTextChanged(s: android.text.Editable?) {
                     val mm = s?.toString()?.toIntOrNull() ?: return
@@ -368,7 +378,7 @@ class MainActivity : Activity() {
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
             })
         }
-        val wheelRow = LinearLayout(this).apply {
+        wheelSetting = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(small(Color.rgb(170, 170, 170)).apply { text = "Wheel circumference (mm), for speed sensors" },
@@ -382,10 +392,13 @@ class MainActivity : Activity() {
                 LiveValues.shared.preferBleHr = Controls.preferBleHr
             }
         }
-        antSettings = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(wheelRow, weight(1f))
-            addView(hrPreferButton, weight(1f))
+        // the setting of the mode with "Dim screen" at its right
+        val settingRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(fillSetting, column(1.5f))
+            addView(wheelSetting, column(1.5f))
+            addView(dimCheck, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
 
         statusText = small()
@@ -398,20 +411,29 @@ class MainActivity : Activity() {
             typeface = Typeface.MONOSPACE
             gravity = Gravity.BOTTOM
         }
-        setupPage = LinearLayout(this).apply {
+        // controls on the left, messages on the right
+        val setupControls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((dm.widthPixels * 0.02f).toInt(), 0, (dm.widthPixels * 0.02f).toInt(), 0)
             addView(connectButton, weight(1.0f)); gap(connectButton)
             addView(watchButton, weight(1.0f)); gap(watchButton)
             addView(garminButton, weight(1.0f)); gap(garminButton)
-            addView(rowSettings, weight(2.2f))
-            addView(antSettings, weight(2.2f))
-            addView(dimCheck, weight(0.8f))
-            addView(statusText, weight(1.8f)) // room for the export / recovery message (4 lines)
-            addView(infoText, weight(1.2f))
-            addView(readOnly, weight(0.7f))
-            addView(pagesView, weight(1.1f))
-            addView(logView, weight(2.4f))
+            addView(profileButton, weight(1.0f))
+            addView(hrPreferButton, weight(1.0f))
+            addView(settingRow, weight(1.6f))
+        }
+        val setupMessages = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(statusText, weight(2.2f)) // room for the export / recovery message (4 lines)
+            addView(infoText, weight(1.4f))
+            addView(readOnly, weight(0.8f))
+            addView(pagesView, weight(1.2f))
+            addView(logView, weight(2.6f))
+        }
+        setupPage = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(side, 0, side, 0)
+            addView(setupControls, column(1f))
+            addView(setupMessages, column(1f).apply { leftMargin = side * 2 })
         }
 
         // ---------- live page ----------
@@ -438,27 +460,32 @@ class MainActivity : Activity() {
             { "Simulated stroke rate %.1f spm".format(it / 2.0) }) { Controls.strokeRate = it / 2.0 }
         pauseButton = Button(this).dark(tBtn * 0.85f).apply { setOnClickListener { Controls.paused = !Controls.paused } }
         simSliders.addView(pauseButton, weight(0.8f))
-        rowPage = LinearLayout(this).apply {
+        sliderColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((dm.widthPixels * 0.02f).toInt(), 0, (dm.widthPixels * 0.02f).toInt(), 0)
-            addView(rowView, weight(5f))
             addView(bikeSliders, weight(2f))
             addView(simSliders, weight(2.8f))
+        }
+        rowPage = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(rowView, column(1.7f))
+            addView(sliderColumn, column(1f).apply { rightMargin = side })
         }
         livePage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(recordButton, weight(1.0f)); gap(recordButton)
-            addView(antLive, weight(11f)) // the dashboard of the mode fills the rest of the page
-            addView(rowPage, weight(11f))
+            addView(antLive, weight(6.5f)) // the dashboard of the mode fills the rest of the page
+            addView(rowPage, weight(6.5f))
         }
 
         // ---------- navigation ----------
         tabSetup = Button(this).dark().apply { text = "Setup"; setOnClickListener { show(0) } }
         tabLive = Button(this).dark().apply { text = "Live"; setOnClickListener { show(1) } }
-        val nav = LinearLayout(this).apply {
+        // the banner and the two tabs share the top row: height is scarce in landscape
+        val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(tabSetup, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(0, 0, (h * 0.003f).toInt(), 0) })
-            addView(tabLive, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+            addView(strip, column(5f))
+            addView(tabSetup, column(1f).apply { leftMargin = side / 2 })
+            addView(tabLive, column(1f).apply { leftMargin = side / 2 })
         }
         val pages = FrameLayout(this).apply {
             addView(setupPage, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -467,13 +494,13 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
-            addView(strip, weight(0f, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(top, weight(0f, (h * 0.05f).toInt()))
             addView(pages, weight(1f))
-            addView(nav, weight(0f, (h * 0.075f).toInt()))
             // keep clear of the system bars (the app draws edge to edge on newer Android)
             setOnApplyWindowInsetsListener { v, ins ->
                 if (Build.VERSION.SDK_INT >= 30) {
-                    val b = ins.getInsets(WindowInsets.Type.systemBars())
+                    // the camera cut-out sits on a side in landscape
+                    val b = ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                     v.setPadding(b.left, b.top, b.right, b.bottom)
                 } else {
                     @Suppress("DEPRECATION")

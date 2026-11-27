@@ -24,15 +24,22 @@ The ANT+ logger and the BLE sensor sim (`sensorsim/`) are merged here. Applicati
 - Not carried over from the sim: the optional Rower Data field checkboxes (the base layout is always sent) and its own `.fit` writer.
 - `TrainingService` owns a `Training` (source, heart rate, `Broadcaster`, recording). 
 - **Verified on the phone (27 Nov):** unit tests (87), simulation session, heart rate from the Forerunner 265 over Bluetooth, and the
-  user's Garmin Connect import test of a simulated recording (reported OK). **Not yet:** MyWhoosh with this app, the USB rower
-  (never tested on the phone), an ANT+ session with this app.
+  user's Garmin Connect import test of a simulated recording (reported OK), rower sessions over USB with recordings. **Not yet:**
+  MyWhoosh with this app, an ANT+ session with this app, a Garmin import of a rower recording.
 - **Watch heart rate pitfall:** at first the A33 connected (over the link it already holds to the watch for Garmin Connect),
   the watch accepted the notification switch (status 0) and sent **nothing**, while a laptop connected to the same broadcast
   received readings. After repeated retries (the user asked about restarting the broadcast then; whether they did is not recorded)
   data arrived, and after a reinstall it arrived at once. Cause not established. If it sticks: restart the broadcast on the watch.
   The client reconnects after 15 s without a reading.
 - The watch is connected while the app is on screen (`Watch`), and throughout a session.
+- **Landscape** since 27 Nov (the USB port's position): banner and tabs in one top row; Setup in two columns, rower Live with the
+  sliders beside the values, ANT+ Live in three columns.
 - The monitor fill setting is part of the measurement: it changes the watts shown, broadcast **and recorded**.
+- **Rower power follows the effort** (27 Nov): the cube law applied moment by moment over the last stroke, plus the tank's inertia,
+  calmed by `PowerCalm` (`rowPower` in `S4.kt`; details in `ROWER_HANDOVER.md`). Speed keeps its 15 s adaptive average. The bike
+  profile broadcasts this power x speed factor^3. The simulation has no inertia (steady law). Every rower session writes the raw
+  monitor lines to `s4_<time>.csv` for tuning. Rowed against the monitor and accepted by the user. The USB rower works on the phone
+  (one message every 25 ms, no bursts).
 - `sensorsim/` stays until the hardware tests pass, then it is to be deleted (its findings: `SENSORSIM_HANDOVER.md`, still valid for
   MyWhoosh, the WaterRower and the Bluetooth advertising pitfalls).
 - The Forerunner 265 receiving the phone as a trainer is ruled out by the user (27 Nov, their search: it only takes trainers over ANT+
