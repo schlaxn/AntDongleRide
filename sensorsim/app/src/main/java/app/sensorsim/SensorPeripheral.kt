@@ -9,9 +9,10 @@ import android.bluetooth.BluetoothGattServerCallback
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
-import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseData
-import android.bluetooth.le.AdvertiseSettings
+import android.bluetooth.le.AdvertisingSet
+import android.bluetooth.le.AdvertisingSetCallback
+import android.bluetooth.le.AdvertisingSetParameters
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
 import android.os.Build
@@ -69,9 +70,11 @@ class SensorPeripheral(
 
     private var server: BluetoothGattServer? = null
     private var advertiser: BluetoothLeAdvertiser? = null
+    private var advCallback: AdvertisingSetCallback? = null  // of the current advertising set
     private var advertising = false
     private var starting = false
     private val connected = LinkedHashSet<BluetoothDevice>()
+    private var setUsed = false  // a device has connected through the current advertising set
     private val subscribed = LinkedHashSet<BluetoothDevice>()
     private val cpSubscribed = LinkedHashSet<BluetoothDevice>()  // control point indications (FTMS)
     private val statusSubscribed = LinkedHashSet<BluetoothDevice>()  // Fitness Machine Status notifications (FTMS)
@@ -113,13 +116,11 @@ class SensorPeripheral(
 
     fun stop() {
         try {
-            if (advertising || starting) advertiser?.stopAdvertising(advCallback)
+            stopAdvertising()
             server?.close()
         } catch (e: SecurityException) { /* permission gone: nothing more to do */ }
         server = null
         advertiser = null
-        advertising = false
-        starting = false
         connected.clear()
         subscribed.clear()
         cpSubscribed.clear()
@@ -201,11 +202,14 @@ class SensorPeripheral(
 
     private fun startAdvertising() {
         val adv = advertiser ?: return
-        val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+        // An advertising set (legacy packets, so every scanner sees them) can be re-enabled after a connection and
+        // keeps its random address; stopping and starting an advertisement gives a new address every time.
+        val params = AdvertisingSetParameters.Builder()
+            .setLegacyMode(true)
             .setConnectable(true)
-            .setTimeout(0)
+            .setScannable(true)
+            .setInterval(AdvertisingSetParameters.INTERVAL_LOW)
+            .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_HIGH)
             .build()
         val dataBuilder = AdvertiseData.Builder()
             .setIncludeDeviceName(false)
@@ -214,41 +218,60 @@ class SensorPeripheral(
         val data = dataBuilder.build()
         val scan = AdvertiseData.Builder().setIncludeDeviceName(true).build()
         starting = true
+        val cb = newAdvertisingCallback()
+        advCallback = cb
         try {
-            adv.startAdvertising(settings, data, scan, advCallback)
+            adv.startAdvertisingSet(params, data, scan, null, null, cb)
         } catch (e: SecurityException) {
             starting = false
             fail("Bluetooth permission missing")
         }
     }
 
-    /** Some phones stop connectable advertising while connected; start it again so another device can find us. */
-    private fun restartAdvertising() {
-        try {
-            if (advertising || starting) advertiser?.stopAdvertising(advCallback)
-        } catch (e: SecurityException) { /* ignore */ }
+    private fun stopAdvertising() {
+        val cb = advCallback
+        advCallback = null
         advertising = false
         starting = false
+        setUsed = false
+        if (cb != null) advertiser?.stopAdvertisingSet(cb)
+    }
+
+    /**
+     * Advertise afresh, with a new address. Only after a device has connected through this set: seen on the A33, the
+     * stack then keeps sending the set's packets, but a further connection to that address does not arrive. Never call
+     * this for other links of the phone (an app connecting to a TV, say): each new address makes the sensor a scanner
+     * has just found disappear.
+     */
+    private fun renewAdvertising() {
+        try {
+            stopAdvertising()
+        } catch (e: SecurityException) { /* startAdvertising reports it */ }
         main.postDelayed({ if (server != null && !advertising && !starting) startAdvertising() }, 300)
     }
 
-    private val advCallback = object : AdvertiseCallback() {
-        override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-            Log.i(TAG, "$label advertising started")
+    /** One callback per advertising set; answers for a set that has been stopped since are ignored. */
+    private fun newAdvertisingCallback() = object : AdvertisingSetCallback() {
+        override fun onAdvertisingSetStarted(set: AdvertisingSet?, txPower: Int, status: Int) {
+            Log.i(TAG, "$label advertising started status=$status")
+            val cb: AdvertisingSetCallback = this
             main.post {
+                if (server == null || advCallback !== cb) return@post
                 starting = false
-                advertising = true
-                state = "Advertising"
-                onChange()
+                if (status == ADVERTISE_SUCCESS) {
+                    advertising = true
+                    state = "Advertising"
+                    onChange()
+                } else fail("advertising error $status")
             }
         }
 
-        override fun onStartFailure(errorCode: Int) {
-            main.post {
-                starting = false
-                advertising = false
-                fail("advertising error $errorCode")
-            }
+        // We never enable a set ourselves: the stack does it right after a device has connected through the set (the
+        // connection ends the set). That tells such a connection apart from the phone's other links.
+        override fun onAdvertisingEnabled(set: AdvertisingSet?, enable: Boolean, status: Int) {
+            Log.i(TAG, "$label advertising enabled=$enable status=$status")
+            val cb: AdvertisingSetCallback = this
+            main.post { if (advCallback === cb && enable) setUsed = true }
         }
     }
 
@@ -273,8 +296,8 @@ class SensorPeripheral(
                     subscribed.remove(device)
                     cpSubscribed.remove(device)
                     statusSubscribed.remove(device)
+                    if (setUsed) renewAdvertising()
                 }
-                if (state == "Advertising") restartAdvertising()
                 onChange()
             }
         }

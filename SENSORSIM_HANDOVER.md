@@ -1,6 +1,6 @@
 # BLE Sensor Sim (`sensorsim/`): handover
 
-Last updated 12 Nov 2026. Read this first for any work in `sensorsim/`. Build/install workflow is the same as for `android/`
+Last updated 27 Nov 2026. Read this first for any work in `sensorsim/`. Build/install workflow is the same as for `android/`
 (see `.claude/skills/android-ant-logger/SKILL.md`; adb over Wi-Fi, JDK 17, same Gradle/AGP/Kotlin versions, no AndroidX).
 Wi-Fi adb on the A33 now uses Android's own Wireless debugging (pairing code once, then a connect port that changes whenever Wireless
 debugging restarts); the old `adb tcpip 5555` mode needs a cable and is lost on reboot.
@@ -16,7 +16,9 @@ Application id `app.sensorsim`, title "BLE Sensor Sim".
   Control Point 0x2AD9) and Device Information (0x180A), connectable advertisement with FTMS service data (flags 0x01, machine type
   rower = 0x0010). Rower Data base layout (flags 0x082C, 14 bytes, once a second): stroke rate, stroke count, total distance, pace, power,
   elapsed time. The control point accepts request control, reset, start/resume, stop/pause and refuses everything else (0x02).
-  There is no Cycling Power sensor any more: it was a workaround based on a wrong reading (section 3).
+  Since 19 Nov (ce7d58b) the rower mode also runs the Cycling Power sensor next to it, as a second advertisement.
+- **Advertising** (`SensorPeripheral`): one advertising set (legacy packets) per sensor. A new set, and so a new address, is started only
+  after a device that connected through the set has disconnected (section 3a).
 - **Bike profile** (profile picker, "Bike"): only the Cycling Power sensor (power and crank cadence, 4 Hz), like a power pedal.
   No FTMS service in this mode. Cadence = stroke rate x the cadence factor. Chosen because the rower's power cannot be set
   for MyWhoosh. Tried and dropped: an FTMS indoor bike next to it (MyWhoosh then found two A33 devices).
@@ -52,6 +54,26 @@ Application id `app.sensorsim`, title "BLE Sensor Sim".
 - **Not yet tested:** the USB side (S4 over OTG: permission dialog, handshake, streaming, values in MyWhoosh); the feature-list switch;
   whether MyWhoosh shows the right elapsed time with average power or energy switched on.
 
+## 3a. 27 Nov: "no sensor found" after a MyWhoosh update (6.3.2)
+**Working again:** after the two app changes below and a full restart of MyWhoosh, it found the sim, connected, read Feature and Device
+Information of both sensors, subscribed to Rower Data, control point, status and Cycling Power, and its start command was accepted.
+**Which step cured it is not isolated:** the search still failed with the fixed app while MyWhoosh had not been restarted. MyWhoosh was
+not retried with the old app after a restart.
+- **The sim changed its address every few seconds.** The Android GATT server reports every link of the phone, also links another app opens
+  to another device (seen: a media app on the phone connecting to a TV every ~3 s). The app restarted advertising on each of these events,
+  and each restart gives a new address. Fixed: only a connection through our own set leads to a new set (after it disconnects).
+- **How the app tells:** a connection ends the advertising set, and the A33's stack enables it again by itself
+  (`onAdvertisingEnabled`). The app never calls `enableAdvertising`.
+- **That re-enabled set takes no further connection** (A33, tested from the laptop): it still shows up in scans, but connection attempts to
+  its address never reach the phone. After a new set is started, connecting works (three connections in a row). Not established whether
+  the phone or Windows causes it.
+- **MyWhoosh's scan, from its library** `WindowsConnectivity.dll` (.NET, in `MyWhoosh\Binaries\Win64`): the rowing scan lists devices that
+  advertise 0x1826 or the Concept2 service; the power-source scan 0x1818 or 0x1826; there is no case for the "controllable" type. Running
+  that scan by itself on the laptop listed the sim within seconds, while the running game showed "no sensor found".
+- From the disassembly: if the Windows advertisement watcher stops by itself, the library does not clear its "scanning" flag, so it would
+  not start a new watcher until the game stops the scan. A possible reason a restart of MyWhoosh helps; not observed.
+- **First thing to try next time:** quit MyWhoosh completely and start it again.
+
 ## 4. The Garmin watch: what we tried and what we learned (Forerunner 265)
 The watch lists simulated sensors in its search but **never sends a connection request** (checked in the phone's Bluetooth log, tag
 `SensorSim` and the stack lines). Tried without effect: power (Cycling Power 0x1818) alone, speed/cadence (CSC 0x1816) alone, both, as
@@ -75,6 +97,8 @@ all tests. The same watch works with real power pedals and generic BLE speed/cad
 - The Android GATT stack reports links that already exist (the watch's Garmin Connect link) to every new GATT server at start. The app
   ignores connection events before it advertises, otherwise it shows "1 connected" for no reason.
 - Every restart of the advertisement gives a new random address; saved sensors on the other side go stale.
+- The installed app is signed with the generic debug key: build **without** `ANTLOGGER_SIGNING_PROPS`, or `adb install -r` fails with a
+  signature mismatch (uninstalling would delete the session `.fit` files).
 - Two GATT servers in one app share one connection's attribute table, so separate advertisements did not give separate devices for a
   client that connects to both. Both sensors also carry the phone's Bluetooth name, so "A33" in MyWhoosh does not say which service it is.
 - Windows reserves the Device Information service (a laptop-hosted peripheral cannot create it, error 5).
