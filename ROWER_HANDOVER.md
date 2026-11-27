@@ -347,9 +347,22 @@ Goal: power rises as soon as the effort does, on screen, in the recording and in
   mostly complete after 3.6 to 4.7 s. If the inertia term is wanted again, its equation and D are above.
 - Without the term the reading follows the paddle after the last stroke (it keeps turning) until the 5 s stroke timeout sets 0.
 
+### Settled by the user (27 Nov): the two-stroke average, no inertia
+- **The two-stroke sliding average is the power**, on screen, in the recording and in the broadcast. It feels by far the best: the
+  phone settles on the intended power within 3 strokes, always.
+- **The inertia term does not make it feel better** (after rowing a live comparison of the two-stroke power, the last stroke, and the
+  last stroke plus inertia). The user very much doubts the validity of the inertia approach for the power reading; at most it could
+  indicate a stroke's power during acceleration or deceleration, and in the live test it did not add anything.
+- **Values that update once per stroke are rejected:** they change only at the next catch, and that extra delay is wrong, with or
+  without the term. The comparison row was removed again and was never committed.
+- The term was also never validated against a measurement (the water lags the paddle in the drive). Do not bring it back unless the
+  user asks.
+
 ### Verification and limits
 - Rowed against the monitor on the phone with the 1 stroke + calming version: steady easy and hard rowing agreed within a few watts
-  (the monitor itself moves by a few). The two-stroke version has not been rowed with yet. The readings are in the private notes.
+  (the monitor itself moves by a few). The readings are in the private notes.
+- **Two-stroke version rowed (27 Nov, short intervals):** the user reads power from the phone; the monitor needs more than 30 s to
+  settle, and after about 40 s of an effort phone and monitor almost matched.
 - Single weaker strokes are real in the tick data (no lost messages); over two strokes they count half.
 - **Not verified:** absolute watts (c is the monitor's display law, no force measurement) and the drag during the drive.
 - **Tuning:** every rower session keeps all monitor lines in `s4_<time>.csv` (`epoch_ms,line`) next to the recordings, so it can be

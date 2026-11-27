@@ -157,6 +157,22 @@ class S4Test {
         assertEquals(75, around.last())
     }
 
+    // the last stroke starts at 4 s, the messages stop at 5 s: the 4 s window empties, and 5 s after that stroke it is 0
+    @Test fun silenceMeansNoPower() {
+        val d = S4Decoder()
+        feed(d, 0, 200) { 8 }
+        val emptying = d.snapshot(7.0).powerW
+        assertTrue("power $emptying", emptying in 30..55)         // about 2.5 s of the 4 s window still hold ticks
+        assertEquals(0, d.snapshot(9.1).powerW)
+    }
+
+    @Test fun powerScalesWithTheFillSetting() {
+        val a = S4Decoder(17.0); feed(a, 0, 400) { 8 }
+        val b = S4Decoder(19.0); feed(b, 0, 400) { 8 }
+        assertEquals(84, b.snapshot(399 * 0.025).powerW)         // 75.4 x 1.108 = 83.5
+        assertEquals(75, a.snapshot(399 * 0.025).powerW)
+    }
+
     @Test fun elapsedFreezesWhenTheFlywheelStops() {
         val d = S4Decoder()
         d.onLine("SS", 10.0)

@@ -29,8 +29,8 @@ How it is enforced:
   smoothness 0x13, battery) need no enabling. An earlier version that sent the enable command exists in git
   history (commit b7fda8d) and was removed on purpose.
 
-Status: simulation, rower sessions over USB and Bluetooth heart rate verified on the phone. Not yet verified with this
-app: MyWhoosh and the ANT+ stick (heart rate and pedals worked in the earlier ANT+ logger).
+Status: simulation, rower sessions over USB and Bluetooth heart rate verified on the phone. MyWhoosh connects in the rower
+profile (it shows no power for rowers). Not yet verified with this app: the ANT+ stick (heart rate and pedals worked in the earlier ANT+ logger).
 
 ## What it does
 | USB port | Recorded | Heart rate | Bluetooth broadcast |

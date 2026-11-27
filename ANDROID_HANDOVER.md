@@ -25,7 +25,9 @@ The ANT+ logger and the BLE sensor sim (`sensorsim/`) are merged here. Applicati
 - `TrainingService` owns a `Training` (source, heart rate, `Broadcaster`, recording). 
 - **Verified on the phone (27 Nov):** unit tests (87), simulation session, heart rate from the Forerunner 265 over Bluetooth, and the
   user's Garmin Connect import test of a simulated recording (reported OK), rower sessions over USB with recordings. **Not yet:**
-  MyWhoosh with this app, an ANT+ session with this app, a Garmin import of a rower recording.
+  an ANT+ session with this app, a Garmin import of a rower recording.
+- **MyWhoosh with this app (27 Nov, rower profile):** connected and subscribed to Rower Data and power during a rower session with a
+  recording. It shows no power for a rower: a MyWhoosh limitation (user); the user reads power on the phone.
 - **Watch heart rate pitfall:** at first the A33 connected (over the link it already holds to the watch for Garmin Connect),
   the watch accepted the notification switch (status 0) and sent **nothing**, while a laptop connected to the same broadcast
   received readings. After repeated retries (the user asked about restarting the broadcast then; whether they did is not recorded)
@@ -38,7 +40,7 @@ The ANT+ logger and the BLE sensor sim (`sensorsim/`) are merged here. Applicati
 - **Rower power follows the effort** (27 Nov): the cube law applied moment by moment, averaged over the last two strokes
   (`rowPower` in `S4.kt`; nothing else; what was tried is in `ROWER_HANDOVER.md`). Speed keeps its 15 s adaptive average. The bike
   profile broadcasts this power x speed factor^3. Every rower session writes the raw monitor lines to `s4_<time>.csv`. The USB
-  rower works on the phone (one message every 25 ms, no bursts). The two-stroke version is not yet rowed with.
+  rower works on the phone (one message every 25 ms, no bursts). Rowed on short intervals and accepted.
 - `sensorsim/` stays until the hardware tests pass, then it is to be deleted (its findings: `SENSORSIM_HANDOVER.md`, still valid for
   MyWhoosh, the WaterRower and the Bluetooth advertising pitfalls).
 - The Forerunner 265 receiving the phone as a trainer is ruled out by the user (27 Nov, their search: it only takes trainers over ANT+
