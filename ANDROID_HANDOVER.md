@@ -35,11 +35,10 @@ The ANT+ logger and the BLE sensor sim (`sensorsim/`) are merged here. Applicati
 - **Landscape** since 27 Nov (the USB port's position): banner and tabs in one top row; Setup in two columns, rower Live with the
   sliders beside the values, ANT+ Live in three columns.
 - The monitor fill setting is part of the measurement: it changes the watts shown, broadcast **and recorded**.
-- **Rower power follows the effort** (27 Nov): the cube law applied moment by moment over the last stroke, plus the tank's inertia,
-  calmed by `PowerCalm` (`rowPower` in `S4.kt`; details in `ROWER_HANDOVER.md`). Speed keeps its 15 s adaptive average. The bike
-  profile broadcasts this power x speed factor^3. The simulation has no inertia (steady law). Every rower session writes the raw
-  monitor lines to `s4_<time>.csv` for tuning. Rowed against the monitor and accepted by the user. The USB rower works on the phone
-  (one message every 25 ms, no bursts).
+- **Rower power follows the effort** (27 Nov): the cube law applied moment by moment, averaged over the last two strokes
+  (`rowPower` in `S4.kt`; nothing else; what was tried is in `ROWER_HANDOVER.md`). Speed keeps its 15 s adaptive average. The bike
+  profile broadcasts this power x speed factor^3. Every rower session writes the raw monitor lines to `s4_<time>.csv`. The USB
+  rower works on the phone (one message every 25 ms, no bursts). The two-stroke version is not yet rowed with.
 - `sensorsim/` stays until the hardware tests pass, then it is to be deleted (its findings: `SENSORSIM_HANDOVER.md`, still valid for
   MyWhoosh, the WaterRower and the Bluetooth advertising pitfalls).
 - The Forerunner 265 receiving the phone as a trainer is ruled out by the user (27 Nov, their search: it only takes trainers over ANT+

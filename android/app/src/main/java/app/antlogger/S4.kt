@@ -1,6 +1,5 @@
 package app.antlogger
 
-import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -24,15 +23,8 @@ object S4 {
     const val FILL_SLOPE_PER_L = 0.054 // displayed-power factor per litre of fill setting, relative to 17 L
     const val STROKE_TIMEOUT_S = 5.0   // no stroke for this long: stroke rate and power read zero
     const val PERIOD_S = 0.025         // one tick message per 25 ms in which at least one tick was counted
-    const val INERTIA_D_M = 12.2       // inertia of the tank as a length, from coast-downs (ROWER_HANDOVER.md)
-    const val POWER_STROKES = 1        // power is taken over this many of the latest stroke durations
-    const val DEFAULT_STROKE_S = 2.0   // power window until the first stroke interval is known
-    const val POWER_TAU_S = 4.0        // calming the power ([PowerCalm]): time constant of the slow average
-    const val POWER_BAND = 0.10        // a change of more than 10 % that lasts ...
-    const val POWER_CONFIRM_S = 4.0    // ... longer than a stroke or two is taken over at once
-    const val POWER_BIG = 0.25         // a change of more than 25 % is taken over ...
-    const val POWER_BIG_CONFIRM_S = 1.0   // ... after this long
-    const val POWER_SETTLE_S = 3.0     // after a big change the reading follows directly this long, until it has arrived
+    const val POWER_STROKES = 2        // power is the average over this many of the latest strokes
+    const val DEFAULT_STROKE_S = 2.0   // stroke duration assumed until the first interval is known
 
     fun fillFactor(litres: Double): Double = max(0.5, 1.0 + FILL_SLOPE_PER_L * (litres - 17.0))
 }
@@ -140,88 +132,28 @@ class TickGrid {
 }
 
 /**
- * Power as it follows the rower's effort: the steady part is the cube law applied moment by moment and averaged over
- * the latest window (that is what the monitor shows: the speed swings widely within a stroke, so the cube of the mean
- * speed reads several percent low). The change of the window's mean speed v against the mean speed u of the window
- * before adds (or takes away) the energy going into the spinning water:
- * `P = c (mean(s^3) + D (v^2 - u^2) / (2 T))`, never below 0. At a steady speed the second term is zero.
- * With windows of one stroke duration T, the swings inside a stroke cancel out (ROWER_HANDOVER.md).
+ * Power from the speed: the cube law applied moment by moment (c s^3) and averaged over [windowS], the duration of the
+ * latest strokes. That is what the monitor shows: the speed swings widely within a stroke, so the cube of the mean
+ * speed would read several percent low. Averaging over whole strokes keeps the swings inside a stroke out of the
+ * reading. Nothing else is applied (ROWER_HANDOVER.md has the variants that were tried).
  */
 fun rowPower(grid: TickGrid, windowS: Double, fillLitres: Double): Double {
     val n = Math.round(windowS / S4.PERIOD_S)
     if (grid.end < 20 || n < 1) return 0.0              // under half a second of data
-    val v = grid.meanSpeed(grid.end - n, grid.end)
-    val u = grid.meanSpeed(grid.end - 2 * n, grid.end - n)
-    val c = S4.WATT_CONST * S4.fillFactor(fillLitres)
-    val drag = grid.meanCube(grid.end - n, grid.end)
-    return max(0.0, c * (drag + S4.INERTIA_D_M * (v * v - u * u) / (2 * n * S4.PERIOD_S)))
-}
-
-/**
- * Calms the power reading: a slow average, which keeps moving, so the reading never freezes and a single weaker or
- * stronger stroke shows only in part. A big change ([S4.POWER_BIG], a new interval) is taken over after a second; a
- * smaller one beyond [S4.POWER_BAND] at once when it lasts [S4.POWER_CONFIRM_S] on the same side. A big change is
- * usually still under way when it is confirmed, so the reading then follows directly for a moment.
- */
-class PowerCalm {
-    private var shown: Double? = null
-    private val pending = ArrayList<Pair<Double, Double>>()   // (value, seconds) of the unconfirmed change
-    private var above = false
-    private var settling = 0.0   // seconds left of following directly
-
-    fun update(y: Double, dt: Double): Double {
-        val a = shown
-        if (a == null || a <= 0.0) return take(y)
-        if (settling > EPS) {
-            settling -= dt
-            return take(y)
-        }
-        val deviation = (y - a) / a
-        val slow = a + (y - a) * min(1.0, dt / S4.POWER_TAU_S)
-        if (abs(deviation) <= S4.POWER_BAND) {
-            pending.clear()
-            shown = slow
-            return slow
-        }
-        if (above != deviation > 0) pending.clear()
-        above = deviation > 0
-        pending += y to dt
-        // the latest second of the change
-        var seconds = 0.0
-        var first = pending.size
-        while (first > 0 && seconds < S4.POWER_BIG_CONFIRM_S - EPS) seconds += pending[--first].second
-        val latest = pending.subList(first, pending.size).map { it.first }
-        val big = seconds >= S4.POWER_BIG_CONFIRM_S - EPS && latest.all { abs(it - a) / a > S4.POWER_BIG }
-        val lasting = pending.sumOf { it.second } >= S4.POWER_CONFIRM_S - EPS
-        if (big) settling = S4.POWER_SETTLE_S
-        if (big || lasting) return take(latest.average())
-        shown = slow
-        return slow
-    }
-
-    private fun take(value: Double): Double {
-        shown = value
-        pending.clear()
-        return value
-    }
-
-    private companion object {
-        const val EPS = 1e-6
-    }
+    return S4.WATT_CONST * S4.fillFactor(fillLitres) * grid.meanCube(grid.end - n, grid.end)
 }
 
 /**
  * Stateful decoder. Speed is the ticks counted over the last SPEED_WINDOW_S seconds (fewer while the session is younger)
  * over TICKS_PER_M, smoothed so it does not jump with each burst of lines. Power follows the effort much faster: it is
- * taken over the last stroke's duration with the tank's inertia ([rowPower]), calmed while it stays steady. Distance
- * is the ticks since the first stroke over TICKS_PER_M, stroke rate from SS to SS. Timestamps are seconds on any
- * monotonic clock.
+ * the average over the last two strokes ([rowPower]). Distance is the ticks since the first stroke over TICKS_PER_M,
+ * stroke rate from SS to SS. Timestamps are seconds on any monotonic clock.
  */
 class S4Decoder(@Volatile var fillLitres: Double = 17.0) {
     private val recent = ArrayDeque<Pair<Double, Int>>()   // (ts, ticks) inside the speed window
     private var firstPulse: Double? = null
     private var grid = TickGrid()
-    private var strokeS = S4.DEFAULT_STROKE_S
+    private val strokeDurations = ArrayDeque<Double>()   // of the latest POWER_STROKES strokes
     private var lastSs: Double? = null
     private var firstSs: Double? = null
     private var lastSeen = 0.0
@@ -229,13 +161,12 @@ class S4Decoder(@Volatile var fillLitres: Double = 17.0) {
     private var strokes = 0L
     private var strokeRate = 0.0
     private var speedFilter = AdaptiveSmoother()   // the displayed speed: 15 s steady average, fast path for real changes
-    private var powerFilter = PowerCalm()
     private var lastSnapshot: Double? = null
 
     @Synchronized
     fun reset() {
-        speedFilter = AdaptiveSmoother(); powerFilter = PowerCalm(); lastSnapshot = null
-        recent.clear(); firstPulse = null; grid = TickGrid(); strokeS = S4.DEFAULT_STROKE_S
+        speedFilter = AdaptiveSmoother(); lastSnapshot = null
+        recent.clear(); firstPulse = null; grid = TickGrid(); strokeDurations.clear()
         lastSs = null; firstSs = null; lastSeen = 0.0; distanceTicks = 0; strokes = 0; strokeRate = 0.0
     }
 
@@ -264,7 +195,8 @@ class S4Decoder(@Volatile var fillLitres: Double = 17.0) {
                     val dt = ts - prev
                     if (dt > 0 && dt < 10) {   // ignore absurd gaps (session start, a long pause)
                         strokeRate = 60.0 / dt
-                        strokeS = dt.coerceIn(1.0, S4.STROKE_TIMEOUT_S)
+                        strokeDurations.addLast(dt.coerceIn(1.0, S4.STROKE_TIMEOUT_S))
+                        if (strokeDurations.size > S4.POWER_STROKES) strokeDurations.removeFirst()
                     }
                 }
                 if (firstSs == null) { firstSs = ts; distanceTicks = 0 }
@@ -284,9 +216,9 @@ class S4Decoder(@Volatile var fillLitres: Double = 17.0) {
         val speed = speedFilter.update(speedAt(now), dt)
         grid.advanceTo(now)
         val stale = lastSs.let { it == null || now - it > S4.STROKE_TIMEOUT_S }
-        // without strokes there is no power, and the next stroke starts the average afresh
-        if (stale) powerFilter = PowerCalm()
-        val power = if (stale) 0.0 else powerFilter.update(rowPower(grid, strokeS * S4.POWER_STROKES, fillLitres), dt)
+        // the latest strokes' durations; strokes not yet measured count with the mean of those that are
+        val stroke = if (strokeDurations.isEmpty()) S4.DEFAULT_STROKE_S else strokeDurations.average()
+        val power = if (stale) 0.0 else rowPower(grid, stroke * S4.POWER_STROKES, fillLitres)
         val first = firstSs
         val elapsed = if (first == null) 0 else max(0.0, lastSeen - first).toInt()
         return RowSnapshot(
