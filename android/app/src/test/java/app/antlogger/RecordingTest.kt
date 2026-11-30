@@ -1,6 +1,8 @@
 package app.antlogger
 
 import com.garmin.fit.Decode
+import com.garmin.fit.EventMesgListener
+import com.garmin.fit.EventType
 import com.garmin.fit.MesgBroadcaster
 import com.garmin.fit.RecordMesg
 import com.garmin.fit.RecordMesgListener
@@ -104,6 +106,55 @@ class RecordingTest {
         assertEquals(85.toShort(), records[0].cadence)
         assertEquals(95.toShort(), records[0].heartRate)
         assertEquals(Sport.CYCLING, sessions.single().sport)
+    }
+
+    @Test fun clockStandsStillWhilePaused() {
+        val c = RecordingClock(1000)
+        assertEquals(4000L, c.activeMs(5000))
+        c.pause(5000)
+        c.pause(7000)                              // a second pause changes nothing
+        assertEquals(4000L, c.activeMs(60_000))
+        c.resume(65_000)
+        c.resume(70_000)
+        assertEquals(6000L, c.activeMs(67_000))
+    }
+
+    /** Recorded seconds 0..4, paused from 4.5 s to 60.5 s, then seconds 61..65. */
+    private fun withPause(): List<Sample> {
+        val out = ArrayList<Sample>()
+        for (i in listOf(0, 1, 2, 3, 4, 61, 62, 63, 64, 65)) {
+            out += Sample(t0 + i * 1000L, Source.SIM, 0, Metrics.POWER, if (i < 10) 100.0 else 200.0)
+        }
+        out += Sample(t0 + 4500, Source.APP, 0, Metrics.PAUSE, 1.0)
+        out += Sample(t0 + 60_500, Source.APP, 0, Metrics.PAUSE, 0.0)
+        return out
+    }
+
+    @Test fun pauseStopsTheTimerAndLeavesNoRecords() {
+        val fit = File(tempDir(), "d.fit")
+        val result = FitExporter.export(withPause(), fit, Mode.SIM)!!
+        assertEquals(10, result.records)
+        assertEquals(10, result.seconds)           // 66 s elapsed, 56 s of them paused
+        assertEquals(150, result.avgPower)
+        val (records, sessions) = decode(fit)
+        assertEquals(10, records.size)
+        assertEquals(66.0f, sessions.single().totalElapsedTime, 0.01f)
+        assertEquals(10.0f, sessions.single().totalTimerTime, 0.01f)
+        val events = ArrayList<EventType>()
+        val bc = MesgBroadcaster(Decode())
+        bc.addListener(EventMesgListener { events.add(it.eventType) })
+        bc.run(FileInputStream(fit))
+        assertEquals(listOf(EventType.START, EventType.STOP_ALL, EventType.START, EventType.STOP_ALL), events)
+    }
+
+    @Test fun aRecordingEndedWhilePausedEndsWhereThePauseBegan() {
+        val samples = withPause().filter { it.tsMs <= t0 + 4500 } +
+            Sample(t0 + 90_000, 120, 7, Metrics.HEART_RATE, 90.0) // a straggler during the pause
+        val fit = File(tempDir(), "e.fit")
+        val result = FitExporter.export(samples, fit, Mode.SIM)!!
+        assertEquals(5, result.records)
+        assertEquals(5, result.seconds)
+        assertEquals(5.0f, decode(fit).second.single().totalElapsedTime, 0.01f)
     }
 
     /** A recording without heart rate is a valid file. */

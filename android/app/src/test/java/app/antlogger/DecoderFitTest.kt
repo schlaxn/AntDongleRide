@@ -194,6 +194,19 @@ class DecoderFitTest {
     }
 
     @Test
+    fun distanceStandsStillWhilePaused() {
+        val t = SensorTracker(2.0)
+        csc(t, 0, 123, 0, 0, 0, 0, 0, 0, 0, 0)
+        csc(t, 100, 123, 0, 0, 0, 0, 0x00, 0x04, 5, 0) // 5 revs = 10 m
+        t.distancePaused = true
+        val during = csc(t, 200, 123, 0, 0, 0, 0, 0x00, 0x08, 8, 0)
+        assertEquals(10.0, during[Metrics.DISTANCE_M]!!, 1e-9)
+        t.distancePaused = false
+        val after = csc(t, 300, 123, 0, 0, 0, 0, 0x00, 0x0C, 10, 0) // 2 more revs = 4 m
+        assertEquals(14.0, after[Metrics.DISTANCE_M]!!, 1e-9)
+    }
+
+    @Test
     fun fitRoundTripCarriesCyclingDynamicsFields() {
         val t0 = 1_794_042_000_000L
         val samples = ArrayList<Sample>()

@@ -42,7 +42,8 @@ object Metrics {
     const val SW_VER = "software_version"
     const val SERIAL = "serial_number"
     const val STROKES = "stroke_count" // rowing: strokes since the recording started
-    const val TIMER = "recording_s" // written once a second while recording: seconds since the start
+    const val TIMER = "recording_s" // written once a second while recording: seconds recorded so far
+    const val PAUSE = "recording_paused" // 1 where the recording was paused, 0 where it went on
 
     /** Force-angle metrics per side: fa_<left|right>_<field>; angles in degrees, torque in Nm. */
     fun fa(side: String, field: String) = "fa_${side}_$field"
@@ -187,6 +188,9 @@ class SensorTracker(@Volatile var wheelM: Double = 2.105) {
     private val lastBeat = HashMap<Int, IntArray>() // devNum -> (count, time)
     @Volatile private var resetDistance = false
 
+    /** While true the distance stands still (the recording is paused); speed and cadence go on. */
+    @Volatile var distancePaused = false
+
     /** Distance restarts at 0 with the next speed event (thread-safe request from the UI side). */
     fun requestDistanceReset() { resetDistance = true }
 
@@ -220,7 +224,7 @@ class SensorTracker(@Volatile var wheelM: Double = 2.105) {
             val key = "s$devType:$devNum"
             rate(key, tsMs, t, revs)?.let { (rps, dR) ->
                 out += Sample(tsMs, devType, devNum, Metrics.SPEED_KMH, rps * wheelM * 3.6)
-                val dist = (distance[key] ?: 0.0) + dR * wheelM
+                val dist = (distance[key] ?: 0.0) + if (distancePaused) 0.0 else dR * wheelM
                 distance[key] = dist
                 out += Sample(tsMs, devType, devNum, Metrics.DISTANCE_M, dist)
             }

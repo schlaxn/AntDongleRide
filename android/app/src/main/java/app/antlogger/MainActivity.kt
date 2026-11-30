@@ -40,12 +40,15 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Landscape (either way round: the USB port is on a short side). Two pages, swipe or tap the tabs, no scrolling,
+ * Landscape (either way round: the USB port is on a short side). Three pages, swipe or tap the tabs, no scrolling,
  * everything sized from the display:
  *  - Setup: start the session, heart rate watch, settings of the mode, messages.
- *  - Live: the Start/Stop recording button, the values and (rower, simulation) the sliders beside them.
+ *  - Train: the interval plan.
+ *  - Live: the values with the running plan; along the lower edge Start/Stop recording and, at its right, Pause
+ *    recording. Only while a simulation is running, its sliders sit beside the values in the same two rows: stroke rate
+ *    on top, speed below.
  * The mode follows what is plugged into the USB port: WaterRower, ANT+ stick, or nothing (simulation). A status strip
- * on top of both pages shows the mode, recording time, heart rate, power and speed; the page tabs sit next to it.
+ * on top of all pages shows the mode, recording time, heart rate, power and speed; the page tabs sit next to it.
  */
 class MainActivity : Activity() {
     private lateinit var usbManager: UsbManager
@@ -53,9 +56,9 @@ class MainActivity : Activity() {
 
     private lateinit var strip: TextView
     private lateinit var setupPage: LinearLayout
+    private lateinit var trainPage: TrainPage
     private lateinit var livePage: LinearLayout
-    private lateinit var tabSetup: Button
-    private lateinit var tabLive: Button
+    private lateinit var tabs: List<Button> // in the order of the pages
     private lateinit var connectButton: Button
     private lateinit var watchButton: Button
     private lateinit var recordButton: Button
@@ -69,10 +72,9 @@ class MainActivity : Activity() {
     private lateinit var hrPreferButton: Button
     private lateinit var antLive: LiveView
     private lateinit var rowPage: LinearLayout
-    private lateinit var sliderColumn: LinearLayout // beside the values; hidden when there is nothing to set
+    private lateinit var sliderColumn: LinearLayout // beside the values; only while a simulation is running
     private lateinit var rowView: RowView
-    private lateinit var bikeSliders: LinearLayout
-    private lateinit var simSliders: LinearLayout
+    private lateinit var bikeSliders: List<View>    // bike profile only: the two factor sliders
     private lateinit var pauseButton: Button
     private lateinit var gestures: GestureDetector
     private val sliders = ArrayList<SeekBar>()      // a swipe that starts on one of them must not change the page
@@ -107,12 +109,13 @@ class MainActivity : Activity() {
         override fun run() {
             val s = TrainingService.current
             val recording = s?.recording == true
-            if (recording && !wasRecording) show(1) // starting a recording jumps to the live page
+            if (recording && !wasRecording) show(PAGE_LIVE) // starting a recording jumps to the live page
             wasRecording = recording
             val mode = s?.mode ?: detectMode() // fixed while a session runs
 
             updateStrip(s, mode)
             updateSetup(s, mode)
+            trainPage.update(recording)
             updateLive(s, mode)
             if (dimEnabled && !dimmed && System.currentTimeMillis() - lastTouchMs > DIM_AFTER_MS) {
                 setBrightness(0.02f) // the lowest useful level; the app keeps the screen on
@@ -135,9 +138,10 @@ class MainActivity : Activity() {
                 strip.setTextColor(Color.rgb(170, 170, 170))
             }
             s.recording -> {
-                val sec = (System.currentTimeMillis() - s.recordStartMs) / 1000
-                strip.text = "● REC %d:%02d:%02d · %s · %s".format(sec / 3600, sec % 3600 / 60, sec % 60, name, extra)
-                strip.setBackgroundColor(Color.rgb(120, 20, 20))
+                val sec = s.recordedMs() / 1000
+                val state = if (s.paused) "❚❚ PAUSED" else "● REC"
+                strip.text = "%s %d:%02d:%02d · %s · %s".format(state, sec / 3600, sec % 3600 / 60, sec % 60, name, extra)
+                strip.setBackgroundColor(if (s.paused) PAUSED_COLOR else Color.rgb(120, 20, 20))
                 strip.setTextColor(Color.WHITE)
             }
             else -> {
@@ -201,10 +205,12 @@ class MainActivity : Activity() {
         recordButton.setBackgroundColor(if (recording) Color.rgb(170, 30, 30) else Color.rgb(40, 40, 40))
         antLive.visibility = if (mode == Mode.ANT) View.VISIBLE else View.GONE
         rowPage.visibility = if (mode == Mode.ANT) View.GONE else View.VISIBLE
-        bikeSliders.visibility = if (Controls.bike) View.VISIBLE else View.GONE
-        simSliders.visibility = if (mode == Mode.SIM) View.VISIBLE else View.GONE
-        sliderColumn.visibility = if (Controls.bike || mode == Mode.SIM) View.VISIBLE else View.GONE
-        pauseButton.text = if (Controls.paused) "Resume (standing still now)" else "Pause (stand still)"
+        for (v in bikeSliders) v.visibility = if (Controls.bike) View.VISIBLE else View.GONE
+        sliderColumn.visibility = if (s?.mode == Mode.SIM) View.VISIBLE else View.GONE // a running simulation only
+        pauseButton.isEnabled = recording
+        pauseButton.alpha = if (recording) 1f else 0.4f
+        pauseButton.text = if (s?.paused == true) "RESUME" else "Pause recording"
+        pauseButton.setBackgroundColor(if (s?.paused == true) PAUSED_COLOR else Color.rgb(40, 40, 40))
         refreshPaceLabel() // its watts depend on the fill setting
         if (mode == Mode.ANT) antLive.invalidate() else rowView.invalidate()
     }
@@ -228,11 +234,11 @@ class MainActivity : Activity() {
     }
 
     private fun show(i: Int) {
-        page = i
-        setupPage.visibility = if (i == 0) View.VISIBLE else View.GONE
-        livePage.visibility = if (i == 1) View.VISIBLE else View.GONE
-        tabSetup.setBackgroundColor(if (i == 0) Color.rgb(70, 70, 70) else Color.rgb(25, 25, 25))
-        tabLive.setBackgroundColor(if (i == 1) Color.rgb(70, 70, 70) else Color.rgb(25, 25, 25))
+        page = i.coerceIn(0, PAGE_LIVE)
+        for ((n, view) in listOf(setupPage, trainPage, livePage).withIndex()) {
+            view.visibility = if (n == page) View.VISIBLE else View.GONE
+            tabs[n].setBackgroundColor(if (n == page) Color.rgb(70, 70, 70) else Color.rgb(25, 25, 25))
+        }
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -288,6 +294,10 @@ class MainActivity : Activity() {
         fun gap(v: View) { (v.layoutParams as LinearLayout.LayoutParams).setMargins(0, (h * 0.003f).toInt(), 0, (h * 0.003f).toInt()) }
         fun column(w: Float) = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, w)
         val side = (h * 0.008f).toInt() // space between and beside the columns
+        // the top row's columns (banner, then the three tabs); Live uses them too, so its parts line up with the banner
+        val tabGap = side / 2
+        fun bannerColumn() = column(STRIP_WEIGHT)
+        fun tabsColumn() = column(3 * TAB_WEIGHT).apply { leftMargin = 3 * tabGap }
         fun small(color: Int = Color.rgb(200, 200, 200), size: Float = tSmall) = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
             setTextColor(color)
@@ -392,15 +402,6 @@ class MainActivity : Activity() {
                 LiveValues.shared.preferBleHr = Controls.preferBleHr
             }
         }
-        // the setting of the mode with "Dim screen" at its right
-        val settingRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(fillSetting, column(1.5f))
-            addView(wheelSetting, column(1.5f))
-            addView(dimCheck, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
-
         statusText = small()
         infoText = small()
         val readOnly = small(Color.rgb(130, 130, 130), tSmall * 0.9f).apply {
@@ -411,7 +412,7 @@ class MainActivity : Activity() {
             typeface = Typeface.MONOSPACE
             gravity = Gravity.BOTTOM
         }
-        // controls on the left, messages on the right
+        // controls on the left; on the right the setting of the mode, "Dim screen" below it, then the messages
         val setupControls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(connectButton, weight(1.0f)); gap(connectButton)
@@ -419,15 +420,18 @@ class MainActivity : Activity() {
             addView(garminButton, weight(1.0f)); gap(garminButton)
             addView(profileButton, weight(1.0f))
             addView(hrPreferButton, weight(1.0f))
-            addView(settingRow, weight(1.6f))
         }
         val setupMessages = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            val above = (h * 0.015f).toInt() // keeps the setting clear of the top row
+            addView(fillSetting, weight(1.5f).apply { topMargin = above }) // only one of these two shows
+            addView(wheelSetting, weight(1.5f).apply { topMargin = above })
+            addView(dimCheck, weight(0.8f))
             addView(statusText, weight(2.2f)) // room for the export / recovery message (4 lines)
             addView(infoText, weight(1.4f))
             addView(readOnly, weight(0.8f))
             addView(pagesView, weight(1.2f))
-            addView(logView, weight(2.6f))
+            addView(logView, weight(1.6f))
         }
         setupPage = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -436,60 +440,82 @@ class MainActivity : Activity() {
             addView(setupMessages, column(1f).apply { leftMargin = side * 2 })
         }
 
+        // ---------- train page ----------
+        trainPage = TrainPage(this, h) { TrainingService.current }
+
         // ---------- live page ----------
         recordButton = Button(this).dark(tBtn * 1.1f).apply { setOnClickListener { onRecord() } }
         antLive = LiveView(this) { TrainingService.current }
         rowView = RowView(this) { TrainingService.current }
-        bikeSliders = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        // logarithmic: 1/2 at the left, 1 in the middle, 2 at the right; each step is the same ratio
-        slider(bikeSliders, 200, ((ln(Controls.speedFactor) / ln(2.0) + 1.0) * 100).roundToInt(),
-            { "Speed factor x%.3f (broadcast only, watts with its cube)".format(2.0.pow(it / 100.0 - 1.0)) }) {
-            Controls.speedFactor = 2.0.pow(it / 100.0 - 1.0)
-        }
-        slider(bikeSliders, 200, ((Controls.cadenceFactor - 2.0) * 100).roundToInt(),
-            { "Cadence factor x%.2f (broadcast = stroke rate x this)".format(2.0 + it / 100.0) }) {
-            Controls.cadenceFactor = 2.0 + it / 100.0
-        }
-        simSliders = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // the sliders sit in the same two rows as the values: what belongs to the stroke rate on top, to the speed below
+        fun box() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val strokeRow = box()
+        val speedRow = box()
+        slider(strokeRow, 120, (Controls.strokeRate * 2).roundToInt(),
+            { "Simulated stroke rate %.1f spm".format(it / 2.0) }) { Controls.strokeRate = it / 2.0 }
         // pace from 3:00 (slow, left) to 1:30 (fast, right) in one-second steps; speed and power follow from it
-        refreshPaceLabel = slider(simSliders, 90, 180 - Controls.paceS, {
+        refreshPaceLabel = slider(speedRow, 90, 180 - Controls.paceS, {
             val pace = 180 - it
             "Simulated pace %d:%02d /500 m = %d W".format(pace / 60, pace % 60, rowingPowerW(500.0 / pace, Controls.fillLitres))
         }) { Controls.paceS = 180 - it }
-        slider(simSliders, 120, (Controls.strokeRate * 2).roundToInt(),
-            { "Simulated stroke rate %.1f spm".format(it / 2.0) }) { Controls.strokeRate = it / 2.0 }
-        pauseButton = Button(this).dark(tBtn * 0.85f).apply { setOnClickListener { Controls.paused = !Controls.paused } }
-        simSliders.addView(pauseButton, weight(0.8f))
+        val cadenceFactor = box()
+        slider(cadenceFactor, 200, ((Controls.cadenceFactor - 2.0) * 100).roundToInt(),
+            { "Cadence factor x%.2f (broadcast)".format(2.0 + it / 100.0) }) {
+            Controls.cadenceFactor = 2.0 + it / 100.0
+        }
+        strokeRow.addView(cadenceFactor, weight(1f))
+        // logarithmic: 1/2 at the left, 1 in the middle, 2 at the right; each step is the same ratio
+        val speedFactor = box()
+        slider(speedFactor, 200, ((ln(Controls.speedFactor) / ln(2.0) + 1.0) * 100).roundToInt(),
+            { "Speed factor x%.3f (broadcast)".format(2.0.pow(it / 100.0 - 1.0)) }) {
+            Controls.speedFactor = 2.0.pow(it / 100.0 - 1.0)
+        }
+        speedRow.addView(speedFactor, weight(1f))
+        bikeSliders = listOf(cadenceFactor, speedFactor)
+        pauseButton = Button(this).dark(tBtn * 1.1f).apply { setOnClickListener { TrainingService.current?.togglePause() } }
         sliderColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(bikeSliders, weight(2f))
-            addView(simSliders, weight(2.8f))
+            val firstTop = RowView.FIRST_ROW - RowView.ROW_ABOVE
+            val secondTop = RowView.SECOND_ROW - RowView.ROW_ABOVE
+            fun space(share: Float) = addView(View(context), weight(share))
+            space(firstTop)
+            addView(strokeRow, weight(RowView.ROW_HEIGHT))
+            space(secondTop - firstTop - RowView.ROW_HEIGHT)
+            addView(speedRow, weight(RowView.ROW_HEIGHT))
+            space(1f - secondTop - RowView.ROW_HEIGHT)
         }
         rowPage = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(rowView, column(1.7f))
-            addView(sliderColumn, column(1f).apply { rightMargin = side })
+            addView(rowView, bannerColumn())
+            addView(sliderColumn, tabsColumn())
+        }
+        // along the lower edge: recording as wide as the banner, under the values; Pause under the tabs
+        val liveButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(recordButton, bannerColumn())
+            addView(pauseButton, tabsColumn())
         }
         livePage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(recordButton, weight(1.0f)); gap(recordButton)
-            addView(antLive, weight(6.5f)) // the dashboard of the mode fills the rest of the page
+            addView(antLive, weight(6.5f)) // the dashboard of the mode fills the page above the buttons
             addView(rowPage, weight(6.5f))
+            addView(liveButtons, weight(1.0f)); gap(liveButtons)
         }
 
         // ---------- navigation ----------
-        tabSetup = Button(this).dark().apply { text = "Setup"; setOnClickListener { show(0) } }
-        tabLive = Button(this).dark().apply { text = "Live"; setOnClickListener { show(1) } }
-        // the banner and the two tabs share the top row: height is scarce in landscape
+        tabs = listOf("Setup", "Train", "Live").mapIndexed { n, name ->
+            Button(this).dark().apply { text = name; setOnClickListener { show(n) } }
+        }
+        // the banner and the tabs share the top row: height is scarce in landscape
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(strip, column(5f))
-            addView(tabSetup, column(1f).apply { leftMargin = side / 2 })
-            addView(tabLive, column(1f).apply { leftMargin = side / 2 })
+            addView(strip, bannerColumn())
+            for (tab in tabs) addView(tab, column(TAB_WEIGHT).apply { leftMargin = tabGap })
         }
         val pages = FrameLayout(this).apply {
-            addView(setupPage, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            addView(livePage, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            for (view in listOf(setupPage, trainPage, livePage)) {
+                addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            }
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -519,7 +545,7 @@ class MainActivity : Activity() {
                 val dx = e2.x - e1.x
                 val dy = e2.y - e1.y
                 if (abs(dx) > dm.widthPixels * 0.25f && abs(dx) > abs(dy) * 1.5f) {
-                    show(if (dx < 0) 1 else 0)
+                    show(page + if (dx < 0) 1 else -1)
                     return true
                 }
                 return false
@@ -587,7 +613,6 @@ class MainActivity : Activity() {
 
     private fun startSession() {
         Controls.save(this)
-        Controls.paused = false
         TrainingService.error = null
         val mode = detectMode()
         startForegroundService(Intent(this, TrainingService::class.java).putExtra(TrainingService.EXTRA_MODE, mode.kind))
@@ -735,6 +760,10 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        const val PAGE_LIVE = 2
+        val PAUSED_COLOR = Color.rgb(110, 80, 0)
+        const val STRIP_WEIGHT = 5f   // widths in the top row: the banner and each tab
+        const val TAB_WEIGHT = 0.8f
         const val ACTION_PERMISSION = "app.antlogger.USB_PERMISSION"
         const val DIM_AFTER_MS = 15_000L
         const val GARMIN_IMPORT_URL = "https://connect.garmin.com/app/import-data"

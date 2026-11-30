@@ -85,6 +85,11 @@ class RowTotals {
     fun update(s: RowSnapshot) {
         lastDistance?.let { distanceM += (s.distanceM - it).coerceAtLeast(0.0) }
         lastStrokes?.let { strokes += (s.strokeCount - it).coerceAtLeast(0) }
+        skip(s)
+    }
+
+    /** Takes note of the source's totals without counting what was added since the last call (a paused recording). */
+    fun skip(s: RowSnapshot) {
         lastDistance = s.distanceM
         lastStrokes = s.strokeCount
     }

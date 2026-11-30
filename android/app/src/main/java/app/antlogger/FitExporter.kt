@@ -22,7 +22,8 @@ import kotlin.math.roundToInt
 /**
  * Turns decoded samples into an activity .fit file with 1 Hz records and session totals.
  * A value is carried forward for at most [holdMs]; beyond that the field is simply left out of
- * the record, so a sensor dropout shows up as a gap in Garmin Connect rather than as invented data.
+ * the record, so a sensor dropout shows up as a gap in Garmin Connect rather than as invented data. A pause becomes a
+ * timer stop and start, without records, and does not count into the timer time.
  */
 object FitExporter {
     class Result(
@@ -49,8 +50,20 @@ object FitExporter {
     ): Result? {
         if (samples.isEmpty()) return null
         val sorted = samples.sortedBy { it.tsMs }
+        // pauses as (from, until); a recording stopped or cut off while paused ends where that pause began
+        val pauses = ArrayList<Pair<Long, Long>>()
+        var pausedSince: Long? = null
+        for (s in sorted) {
+            if (s.metric != Metrics.PAUSE) continue
+            if (s.value > 0.5) {
+                if (pausedSince == null) pausedSince = s.tsMs
+            } else {
+                pausedSince?.let { pauses += it to s.tsMs }
+                pausedSince = null
+            }
+        }
         val startMs = sorted.first().tsMs / 1000 * 1000
-        val endMs = sorted.last().tsMs / 1000 * 1000
+        val endMs = (pausedSince ?: sorted.last().tsMs) / 1000 * 1000
 
         // one source per metric: the first sensor that reported it (avoids mixing two heart-rate straps);
         // for heart rate the preferred origin (Bluetooth or ANT+) wins when both delivered
@@ -93,6 +106,21 @@ object FitExporter {
                 setEventType(EventType.START)
             })
 
+            fun timer(ms: Long, type: EventType) = enc.write(EventMesg().apply {
+                setTimestamp(fitTime(ms))
+                setEvent(Event.TIMER)
+                setEventType(type)
+            })
+            // the stops and starts of the pauses, written between the records in the order of time
+            val events = pauses.flatMap { listOf(it.first to EventType.STOP_ALL, it.second to EventType.START) }
+            var nextEvent = 0
+            fun eventsUpTo(ms: Long) {
+                while (nextEvent < events.size && events[nextEvent].first <= ms) {
+                    timer(events[nextEvent].first, events[nextEvent].second)
+                    nextEvent++
+                }
+            }
+
             var records = 0
             val hr = Stat()
             val power = Stat()
@@ -101,6 +129,11 @@ object FitExporter {
             var distance: Double? = null
             var t = startMs
             while (t <= endMs) {
+                eventsUpTo(t)
+                if (pauses.any { t >= it.first && t < it.second }) {
+                    t += 1000
+                    continue
+                }
                 val rec = RecordMesg()
                 rec.setTimestamp(fitTime(t))
                 valueAt(Metrics.HEART_RATE, t)?.let {
@@ -151,7 +184,9 @@ object FitExporter {
                 t += 1000
             }
 
+            eventsUpTo(Long.MAX_VALUE)
             val elapsed = ((endMs - startMs) / 1000 + 1).toFloat()
+            val timed = (elapsed - pauses.sumOf { it.second - it.first } / 1000f).coerceAtLeast(0f)
             val strokes = per[Metrics.STROKES]?.lastOrNull()?.value?.toLong()
             val sport = if (mode == Mode.ANT) Sport.CYCLING else Sport.ROWING
             val subSport = if (mode == Mode.ANT) SubSport.INDOOR_CYCLING else SubSport.INDOOR_ROWING
@@ -164,7 +199,7 @@ object FitExporter {
                 setTimestamp(fitTime(endMs))
                 setStartTime(fitTime(startMs))
                 setTotalElapsedTime(elapsed)
-                setTotalTimerTime(elapsed)
+                setTotalTimerTime(timed)
                 setSport(sport)
                 setSubSport(subSport)
                 distance?.let { setTotalDistance(it.toFloat()) }
@@ -178,7 +213,7 @@ object FitExporter {
                 setTimestamp(fitTime(endMs))
                 setStartTime(fitTime(startMs))
                 setTotalElapsedTime(elapsed)
-                setTotalTimerTime(elapsed)
+                setTotalTimerTime(timed)
                 setSport(sport)
                 setSubSport(subSport)
                 setFirstLapIndex(0)
@@ -196,10 +231,10 @@ object FitExporter {
                 setType(Activity.MANUAL)
                 setEvent(Event.ACTIVITY)
                 setEventType(EventType.STOP)
-                setTotalTimerTime(elapsed)
+                setTotalTimerTime(timed)
             })
             return Result(
-                records, elapsed.toInt(), hr.avg?.roundToInt(), if (hr.avg != null) hr.max.toInt() else null,
+                records, timed.toInt(), hr.avg?.roundToInt(), if (hr.avg != null) hr.max.toInt() else null,
                 power.avg?.roundToInt(), distance,
             )
         } finally {

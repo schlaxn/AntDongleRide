@@ -31,6 +31,12 @@ class ModelTest {
         assertEquals(20.0, m[Metrics.CADENCE]!!, 0.0)
     }
 
+    @Test fun simulatedWorkIsThePowerOverTime() {
+        val sim = ManualRower()
+        repeat(40) { sim.advance(Targets(4.0, 20.0), 250.0, 17.0) } // 10 s at 114 W
+        assertEquals(1140.0, sim.snapshot().workJ, 1e-9)
+    }
+
     @Test fun bikePoseScalesOnlyWhatIsSent() {
         val real = row(4.0, 20.0)
         val pose = BikePose()
@@ -52,6 +58,16 @@ class ModelTest {
         t.update(row(4.0, 20.0, distance = 3.0, strokes = 1))
         assertEquals(8.0, t.distanceM, 1e-9)
         assertEquals(3L, t.strokes)
+    }
+
+    @Test fun totalsLeaveOutWhatIsSkipped() {
+        val t = RowTotals()
+        t.update(row(4.0, 20.0, distance = 0.0, strokes = 0))
+        t.update(row(4.0, 20.0, distance = 10.0, strokes = 3))
+        t.skip(row(4.0, 20.0, distance = 90.0, strokes = 25))   // rowed on while paused
+        t.update(row(4.0, 20.0, distance = 94.0, strokes = 26))
+        assertEquals(14.0, t.distanceM, 1e-9)
+        assertEquals(4L, t.strokes)
     }
 
     @Test fun recordingNeedsALiveHeartRateFromEitherSource() {

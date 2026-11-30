@@ -11,11 +11,12 @@ object Controls {
     @Volatile var fillLitres = 17.0       // the monitor's fill setting; it only scales the watts
     @Volatile var paceS = 131             // simulation: pace in seconds per 500 m (3:00 to 1:30)
     @Volatile var strokeRate = 20.0       // simulation
-    @Volatile var paused = false          // simulation: standing still
     @Volatile var wheelMm = 2105          // ANT+ speed sensors
     @Volatile var preferBleHr = true      // which heart rate wins when Bluetooth and ANT+ both deliver
     @Volatile var hrAddress = ""          // the chosen Bluetooth heart rate sensor; empty = none
     @Volatile var hrName = ""
+    @Volatile var plan = WorkoutPlan.STANDARD // the Train page's interval plan
+    @Volatile var planOn = true           // run it with the recording and show it on Live
 
     fun prefs(context: Context): SharedPreferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -31,6 +32,8 @@ object Controls {
         preferBleHr = p.getBoolean("prefer_ble_hr", true)
         hrAddress = p.getString("hr_address", "") ?: ""
         hrName = p.getString("hr_name", "") ?: ""
+        plan = WorkoutPlan.decode(p.getString("plan", null))
+        planOn = p.getBoolean("plan_on", true)
     }
 
     fun save(context: Context) {
@@ -45,6 +48,8 @@ object Controls {
             .putBoolean("prefer_ble_hr", preferBleHr)
             .putString("hr_address", hrAddress)
             .putString("hr_name", hrName)
+            .putString("plan", plan.encode())
+            .putBoolean("plan_on", planOn)
             .apply()
     }
 }

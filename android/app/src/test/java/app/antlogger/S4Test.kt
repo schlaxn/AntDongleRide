@@ -180,6 +180,36 @@ class S4Test {
         assertEquals(60, d.snapshot(200.0).elapsedS)
     }
 
+    // 9 ticks in every period: 3.922 m/s, 1.78 v^3 = 107.4 W, so 10 s of it are 1074 J
+    @Test fun workIsThePowerOverTime() {
+        val d = S4Decoder()
+        var atStart = 0.0
+        var atEnd = 0.0
+        for (i in 0 until 600) {
+            feed(d, i, i + 1) { 9 }
+            if (i % 10 == 9) {
+                val work = d.snapshot(i * 0.025).workJ
+                if (i == 199) atStart = work
+                if (i == 599) atEnd = work
+            }
+        }
+        assertEquals(1074.0, atEnd - atStart, 5.0)
+    }
+
+    // ticks without a stroke for more than 5 s (the tank spinning down) are no work, as the shown power is zero
+    @Test fun aSpinningTankIsNoWork() {
+        val d = S4Decoder()
+        d.onLine("SS", 0.0)
+        for (i in 0 until 400) {
+            d.onLine("P09", i * 0.025)               // pulses only: no further stroke
+            if (i % 10 == 9) d.snapshot(i * 0.025)
+        }
+        val before = d.snapshot(399 * 0.025).workJ   // 10 s after the only stroke
+        for (i in 400 until 600) d.onLine("P09", i * 0.025)
+        assertEquals(before, d.snapshot(599 * 0.025).workJ, 0.0)
+        assertTrue("work $before", before in 480.0..560.0)   // the first 5 s at 107 W
+    }
+
     @Test fun resetClearsTheSession() {
         val d = S4Decoder()
         feed(d, 0, 240) { 5 }

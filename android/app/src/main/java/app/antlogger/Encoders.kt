@@ -30,7 +30,7 @@ object Uuids {
 
 /**
  * Everything the Bluetooth rower reports at one moment. The first six values are measured or simulated; the averages
- * and the energy are filled in by [SessionStats].
+ * and the energy are filled in by [SessionStats]. [workJ] is not sent: it is for the plan's interval average.
  */
 data class RowSnapshot(
     val strokeRateSpm: Double,
@@ -46,6 +46,7 @@ data class RowSnapshot(
     val kcalPerHour: Int = 0,
     val kcalPerMinute: Int = 0,
     val crankTicks: Int = 0,   // time of the last stroke in 1/1024 s, for the Cycling Power crank data
+    val workJ: Double = 0.0,   // running total of the work done (the power over time, without the display's lag)
 )
 
 /** Optional Rower Data fields, as a bit mask. The base fields always go out; these are switched on one at a time to test. */
@@ -93,17 +94,19 @@ class ManualRower {
     private var clockMs = 0.0
     private var last = Targets(0.0, 0.0)
     private var powerW = 0
+    private var totalWorkJ = 0.0
 
     fun advance(t: Targets, dtMs: Double, fillLitres: Double) {
         clockMs += dtMs
         last = t
         powerW = (S4.WATT_CONST * t.speedMps.pow(3) * S4.fillFactor(fillLitres)).roundToInt()
+        totalWorkJ += powerW * dtMs / 1000.0
         strokes.advance(t.strokeRateSpm / 60.0, clockMs, dtMs)
         distanceM += t.speedMps * dtMs / 1000.0
     }
 
     fun snapshot() = RowSnapshot(last.strokeRateSpm, strokes.count, distanceM, last.speedMps, powerW, (clockMs / 1000.0).toInt(),
-        crankTicks = strokes.eventTicks)
+        crankTicks = strokes.eventTicks, workJ = totalWorkJ)
 }
 
 /**

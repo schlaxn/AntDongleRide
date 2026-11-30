@@ -110,6 +110,11 @@ class AntSession(
         }
     }
 
+    /** While true the sensor distance stands still (the recording is paused). The raw capture goes on. */
+    var distancePaused: Boolean
+        get() = tracker.distancePaused
+        set(v) { tracker.distancePaused = v }
+
     /** Wheel circumference in metres, used for speed and distance. */
     var wheelM: Double
         get() = tracker.wheelM

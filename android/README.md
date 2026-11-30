@@ -39,11 +39,25 @@ profile (it shows no power for rowers). Not yet verified with this app: the ANT+
 | ANT+ stick | power, cadence, speed, pedal dynamics | ANT+ or Bluetooth | none |
 | nothing | simulated pace and stroke rate | Bluetooth | rower (FTMS + power) or bike |
 
-- Landscape (either way round). Two pages (swipe or tabs), no scrolling, everything scaled to the display, true-black theme: **Setup**
-  (start the session, heart rate watch, mode settings, messages) and **Live** (start/stop recording, values, sliders
-  for rower and simulation; pedal dashboard for ANT+).
+- Landscape (either way round). Three pages (swipe or tabs), no scrolling, everything scaled to the display, true-black theme:
+  **Setup** (start the session, heart rate watch, mode settings, messages), **Train** (the interval plan) and **Live**
+  (start/stop recording, values with the running plan, while a simulation runs its sliders and, in the bike profile, the factor sliders; pedal dashboard
+  for ANT+).
+- **Interval plan** (rower and simulation), after the desktop app's `workout.py`: a warm-up ramp, blocks x reps of work and
+  recovery, a rest between blocks, a cool-down. Every target is a percentage of the one FTP (default 170 W). Default
+  3-10-30-15 with work 120 %, recovery 50 %, rest and cool-down 60 %; the ramp goes from 60 % to 80 % in steps of 5 % every
+  minute (5 minutes); rest 5:00, cool-down 5:00. All set with - and + (hold to repeat), locked while recording; the
+  presets (standard and a 2-minute quick test) keep the FTP and the percentages. The plan starts with the recording. Live
+  then shows the phase, its countdown, its target beside the average power so far in this interval (the work done over the
+  time, so it does not trail like the shown power) and the next phase, next to power, stroke rate, heart rate and time.
+  During a recorded work interval (not in warm-up, recovery, rest or cool-down) an arrow under the power shows when
+  holding the present power would end the interval too far off its target: green up for more, red down for less. "Too far"
+  is 10 % of the target at the start of the interval, shrinking to 3 % at its end. With "Use the plan" off Live shows the same four values over
+  the whole width. Pace and distance are recorded, not shown. The plan is not written to the `.fit`.
 - **Bike profile** (rower and simulation): broadcasts only Cycling Power, speed x speed factor (1/2 to 2) and stroke
   rate x cadence factor, to ride a bike app while rowing. The factors never reach the `.fit`.
+- **Pause** (beside Start/Stop on Live) pauses the recording only; the broadcast goes on. Time, plan, distance and strokes
+  stand still, and the `.fit` gets a timer stop and start with no records in between.
 - Recording starts only with a live heart rate, from ANT+ or Bluetooth. `samples_<time>_<kind>.csv` is written every second (`.part` while recording) and
   exported on stop to `row_`, `ride_` (ANT+) or `sim_<time>.fit`, copied to Downloads. Dropouts stay gaps. A recording
   that was never stopped is exported at the next app start.
@@ -108,7 +122,8 @@ sideloaded apps; see the Android Developer Console, free "limited distribution" 
 - Bluetooth: `Broadcaster.kt` and `SensorPeripheral.kt` (what the phone poses as), `HeartRate.kt` and
   `HeartRateClient.kt` (the watch).
 - Session and recording: `TrainingService.kt` foreground service, `Training.kt` one session, `Model.kt` modes, live
-  values, bike pose, `RideLog.kt`, `FitExporter.kt` (official Garmin FIT SDK), `RideExport.kt`.
-- Screens: `MainActivity.kt`, `DashView.kt`, `LiveView.kt` (ANT+), `RowView.kt` (rower, simulation).
+  values, bike pose, `RideLog.kt`, `FitExporter.kt` (official Garmin FIT SDK), `RideExport.kt`, `Workout.kt` (the interval plan).
+- Screens: `MainActivity.kt`, `DashView.kt`, `LiveView.kt` (ANT+), `RowView.kt` (rower, simulation), `TrainPage.kt` and
+  `PlanView.kt` (the Train page).
 - Lessons learned: never block the thread that reads the stick while writing to it (the stick's serial
   queue overflows, event 0x34, and it resets itself).

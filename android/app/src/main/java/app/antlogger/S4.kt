@@ -147,7 +147,8 @@ fun rowPower(grid: TickGrid, windowS: Double, fillLitres: Double): Double {
  * Stateful decoder. Speed is the ticks counted over the last SPEED_WINDOW_S seconds (fewer while the session is younger)
  * over TICKS_PER_M, smoothed so it does not jump with each burst of lines. Power follows the effort much faster: it is
  * the average over the last two strokes ([rowPower]). Distance is the ticks since the first stroke over TICKS_PER_M,
- * stroke rate from SS to SS. Timestamps are seconds on any monotonic clock.
+ * stroke rate from SS to SS. The work is the same cube law summed over every period while strokes are coming, so it
+ * has no such lag. Timestamps are seconds on any monotonic clock.
  */
 class S4Decoder(@Volatile var fillLitres: Double = 17.0) {
     private val recent = ArrayDeque<Pair<Double, Int>>()   // (ts, ticks) inside the speed window
@@ -162,12 +163,15 @@ class S4Decoder(@Volatile var fillLitres: Double = 17.0) {
     private var strokeRate = 0.0
     private var speedFilter = AdaptiveSmoother()   // the displayed speed: 15 s steady average, fast path for real changes
     private var lastSnapshot: Double? = null
+    private var workJ = 0.0
+    private var workUntil = 0L   // grid periods already counted into the work
 
     @Synchronized
     fun reset() {
         speedFilter = AdaptiveSmoother(); lastSnapshot = null
         recent.clear(); firstPulse = null; grid = TickGrid(); strokeDurations.clear()
         lastSs = null; firstSs = null; lastSeen = 0.0; distanceTicks = 0; strokes = 0; strokeRate = 0.0
+        workJ = 0.0; workUntil = 0
     }
 
     /** Speed in m/s at time [now], averaged over the window; the divisor is the time covered so far (at least 1 s). */
@@ -219,6 +223,15 @@ class S4Decoder(@Volatile var fillLitres: Double = 17.0) {
         // the latest strokes' durations; strokes not yet measured count with the mean of those that are
         val stroke = if (strokeDurations.isEmpty()) S4.DEFAULT_STROKE_S else strokeDurations.average()
         val power = if (stale) 0.0 else rowPower(grid, stroke * S4.POWER_STROKES, fillLitres)
+        if (grid.end > workUntil) {
+            val from = max(workUntil, grid.end - TickGrid.KEEP) // after a long silence only the kept history counts
+            // a tank spinning down after the last stroke is no work, as the shown power is zero then
+            if (!stale) {
+                workJ += S4.WATT_CONST * S4.fillFactor(fillLitres) * grid.meanCube(from, grid.end) *
+                    (grid.end - from) * S4.PERIOD_S
+            }
+            workUntil = grid.end
+        }
         val first = firstSs
         val elapsed = if (first == null) 0 else max(0.0, lastSeen - first).toInt()
         return RowSnapshot(
@@ -229,6 +242,7 @@ class S4Decoder(@Volatile var fillLitres: Double = 17.0) {
             powerW = power.roundToInt(),
             elapsedS = elapsed,
             crankTicks = (((lastSs ?: 0.0) * 1024).toLong() and 0xFFFF).toInt(),   // time of the last stroke, 1/1024 s
+            workJ = workJ,
         )
     }
 }

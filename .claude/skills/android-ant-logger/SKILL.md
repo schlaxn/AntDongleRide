@@ -87,8 +87,8 @@ Useful sections: 4.5 cycling dynamics and how a display enables them, 8 page 0x1
 phase, torque efficiency, pedal smoothness over ANT+ (rider position ANT+ only).
 
 ## UI conventions the user asked for (keep them)
-Two pages (Setup, Live), swipe or tabs, no scrolling, everything scaled from the display (no fixed px/dp; `DashView.unit()` sizing), smallest text ~15 dp,
-true black theme, status banner on top of both pages (connection, REC time, HR, power, speed), controls right under the banner, one dual-use
+Three pages (Setup, Train, Live), swipe or tabs, no scrolling, everything scaled from the display (no fixed px/dp; `DashView.unit()` sizing), smallest text ~15 dp,
+true black theme, status banner on top of all pages (connection, REC time, HR, power, speed), Live's buttons in one row along the lower edge (recording left, Pause recording right), one dual-use
 Start/STOP recording button on Setup (heart rate required to start, cadence/speed optional), no Stop button on Live, `.fit` exported automatically
 when a recording stops and named after the ride start, a Setup button opens Garmin's import page in Chrome, unfinished rides exported at the next app start, "Dim screen when idle" checkbox (15 s, a touch
 restores and is swallowed), landscape only (either way round, user's wish of 27 Nov: USB port position; tabs sit beside the banner, two or three columns per page), Disconnect disabled while recording.

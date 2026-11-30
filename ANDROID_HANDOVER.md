@@ -1,6 +1,6 @@
 # MyTraining (`android/`, formerly the Android ANT+ logger): handover
 
-Read this first for any work in `android/`. Last updated 27 Nov 2026.
+Read this first for any work in `android/`. Last updated 30 Nov 2026.
 How to build, install and debug: see the skill `.claude/skills/android-ant-logger/SKILL.md`
 (a tracked file inside the otherwise git-ignored `.claude/`).
 
@@ -35,7 +35,43 @@ The ANT+ logger and the BLE sensor sim (`sensorsim/`) are merged here. Applicati
   The client reconnects after 15 s without a reading.
 - The watch is connected while the app is on screen (`Watch`), and throughout a session.
 - **Landscape** since 27 Nov (the USB port's position): banner and tabs in one top row; Setup in two columns, rower Live with the
-  sliders beside the values, ANT+ Live in three columns.
+  sliders (if any) beside the values, ANT+ Live in three columns. Since 30 Nov the mode's setting sits at the top of Setup's
+  right column with a little space above it, "Dim screen" below it, both over the full column, then the messages (user's wish).
+- **Live's buttons** run along the lower edge since 30 Nov (user's wish): Start/Stop recording at the left, as wide as the
+  status banner (user's wish), Pause at the right, under the tabs.
+- **Pause pauses the recording** in every mode (user, 30 Nov; the simulation's old "stand still" pause is gone: not needed).
+  The broadcast and the screen values go on. Nothing is written while paused, the recorded time and the plan stand still,
+  distance and strokes do not grow (`RowTotals.skip`, `SensorTracker.distancePaused`), the interval average leaves the
+  pause out. The file holds `recording_paused` markers; the `.fit` gets timer stop/start events, no records in the pause,
+  and a timer time without it. The ANT+ raw capture runs on and has no pause markers (the analysis scripts see the pause).
+  Unit-tested only: no paused `.fit` has been imported into Garmin Connect yet.
+- **Rule (user, 30 Nov): Live shows sliders only while a simulation is running** (as the plan shows only with "Use the
+  plan" on). That includes the bike factor sliders: while really rowing they cannot be changed; the saved factors apply.
+- **Live with a plan** (user, 30 Nov): one font size for the countdown, target, interval average and the four values;
+  these four are time (upper left), spm (upper right), watt (lower left), bpm (lower right). `RowView.drawPlan`: four equal
+  columns, plan on the left half; the size comes from the widest possible text, so it does not jump.
+- **Live without a plan** (user, 30 Nov): the same four values in the same two rows, over the whole width; pace and
+  distance are no longer shown (still recorded). The simulation's sliders sit to the right in these rows: stroke rate on top,
+  speed (pace) below, each with its bike factor under it in the bike profile. This replaces the older notes here that
+  Live shows pace and distance with the plan off.
+- **Power arrow** (user, 30 Nov; plan on, recording, not paused, **work intervals only**): `IntervalPower.predicted` = (work so
+  far + shown power x time left) / (time counted + time left). `Push.needed` shows a green up or red down arrow under the
+  live watt when that is off the target by more than a band shrinking linearly from **10 % of the target at the interval's
+  start to 3 % at its end** (the user's rule, replacing a fixed 5 W). The user kept the forecast on the present shown power
+  (it trails by two strokes; accepted) and the average over the whole interval, which matters more than the arrow; a 5 s
+  mean with on/off thresholds and leaving out the transition were proposed and not wanted. The assistant read "load" as
+  work only, so the warm-up ramp has no arrow either.
+- **Train page and interval plan** (30 Nov, between Setup and Live; user's wish): `Workout.kt`, after the desktop
+  `workout.py`. User's settings: targets as % of one FTP (default 170 W, no 180 W cap here), default 3-10-30-15, work 120 %,
+  recovery 50 %, rest and cool-down 60 %, cool-down 5:00, warm-up = ramp 60 to 80 % FTP in 5 % steps of one minute; each
+  interval shows its average power beside the target. Chosen by the assistant, open to change: the ramp is the whole warm-up
+  (no steady part after it), rest 5:00, presets keep FTP and percentages, the plan starts with the recording, no phase
+  skip, no beeps (the desktop has audio cues), no laps in the `.fit`, the average of a finished interval is not kept on
+  screen. Runs on the recording clock, locked while recording, stored in the settings (`plan` format `v2`, `plan_on`).
+  **The user is testing it on the phone since 30 Nov.**
+- **Interval average** (`IntervalPower`): not the mean of the shown power, which trails by two strokes and would carry the
+  previous interval into a 30 s or 15 s one, but work / time, with `RowSnapshot.workJ` the cube law summed over the 25 ms
+  periods while strokes are coming (`S4Decoder`). So it can differ a little from the average of the recorded `.fit` values.
 - The monitor fill setting is part of the measurement: it changes the watts shown, broadcast **and recorded**.
 - **Rower power follows the effort** (27 Nov): the cube law applied moment by moment, averaged over the last two strokes
   (`rowPower` in `S4.kt`; nothing else; what was tried is in `ROWER_HANDOVER.md`). Speed keeps its 15 s adaptive average. The bike
