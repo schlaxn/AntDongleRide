@@ -47,7 +47,7 @@ profile (it shows no power for rowers). Not yet verified with this app: the ANT+
   recovery, a rest between blocks, a cool-down. Every target is a percentage of the one FTP (default 170 W). Default
   3-12-30-15 with work 120 %, recovery 50 %, rest and cool-down 60 %; the ramp goes from 60 % to 80 % in steps of 5 % every
   minute (5 minutes); rest 4:00, cool-down 3:00. All set with - and + (hold to repeat), locked while recording; the
-  presets (standard 3-12-30-15; sweet spot 1-3-480-180 at 90 % FTP with 60 % for recovery, rest and cool-down and a ramp of 50 to 80 % over 7 minutes; a 2-minute quick test) set the structure, durations and percentages and keep the FTP. The plan starts with the recording. Live
+  presets (standard 3-12-30-15; sweet spot 1-3-480-180 at 90 % FTP with 60 % for recovery, rest and cool-down and a ramp of 50 to 80 % over 7 minutes; a ramp test, with no blocks: 40 to 160 % FTP in 5 % steps of a minute, then 5 minutes of cool-down) set the structure, durations and percentages and keep the FTP. The plan starts with the recording. Live
   then shows the phase, its countdown, its target beside the average power so far in this interval (the work done over the
   time, so it does not trail like the shown power) and the next phase, next to power, stroke rate, heart rate and time.
   During a recorded work interval (not in warm-up, recovery, rest or cool-down) an arrow under the power shows when

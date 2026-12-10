@@ -83,13 +83,14 @@ class TrainPage(context: Context, private val h: Float, session: () -> Training?
             change(Controls.plan.withReps(Controls.plan.reps + if (up) 1 else -1))
         }, down(1f))
         structure.addView(skipCheck, down(1f))
-        fun presetButton(name: String, plan: WorkoutPlan) = button("$name\n${plan.shorthand}") { preset(plan) }.apply {
+        fun presetButton(name: String, plan: WorkoutPlan, what: String = plan.shorthand) =
+            button("$name\n$what") { preset(plan) }.apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, this@TrainPage.text * 0.75f)
         }
         structure.addView(row().apply {
             addView(presetButton("Standard", WorkoutPlan.STANDARD), across(1f))
             addView(presetButton("Sweet spot", WorkoutPlan.SWEET_SPOT), across(1f).apply { leftMargin = side })
-            addView(presetButton("Quick test", WorkoutPlan.QUICK), across(1f).apply { leftMargin = side })
+            addView(presetButton("Ramp test", WorkoutPlan.RAMP_TEST, "40 to 160 %"), across(1f).apply { leftMargin = side })
         }, down(1.2f))
 
         addView(row().apply {

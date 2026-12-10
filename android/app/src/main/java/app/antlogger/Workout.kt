@@ -121,7 +121,7 @@ data class WorkoutPlan(
 
     companion object {
         val FTP = 50..500
-        val BLOCKS = 1..10
+        val BLOCKS = 0..10 // none at all makes a plan of the ramp and the cool-down
         val REPS = 1..50
         val RAMP_STEP = 1..20
         const val PERCENT_STEP = 5
@@ -141,12 +141,15 @@ data class WorkoutPlan(
             ),
         )
 
-        /** Two minutes, to try the screens. */
-        val QUICK = WorkoutPlan(
-            blocks = 1, reps = 3,
-            seconds = mapOf(
-                Phase.WARMUP to 5, Phase.WORK to 20, Phase.RECOVER to 10, Phase.REST to 0, Phase.COOLDOWN to 15,
-            ),
+        /**
+         * Ramp test: no blocks, a ramp from 40 to 160 % FTP in 5 % steps of one minute (25 min), then 5 min of cool-down. The
+         * FTP is expected at 75 % of the power at which the rowing breaks down, about 135 % after some 20 minutes.
+         */
+        val RAMP_TEST = WorkoutPlan(
+            blocks = 0,
+            seconds = Phase.entries.associateWith { it.defaultSeconds } + (Phase.COOLDOWN to 300),
+            percent = Phase.entries.associateWith { it.defaultPercent } + (Phase.WARMUP to 40),
+            rampToPercent = 160,
         )
 
         /** Reads [encode]'s line back; the standard plan when there is none or it is not readable. */

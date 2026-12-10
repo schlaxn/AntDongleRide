@@ -33,6 +33,24 @@ class WorkoutTest {
         assertEquals(Phase.COOLDOWN, p.segments.last().phase)
     }
 
+    @Test fun rampTest() {
+        val p = WorkoutPlan.RAMP_TEST
+        assertEquals(0, p.blocks)
+        assertEquals((40..160 step 5).toList(), p.rampPercents)
+        assertEquals(25, p.rampPercents.size)
+        assertEquals(1500, p.rampSeconds)                       // 25 minutes
+        assertEquals(1800, p.totalS)                            // and 5 minutes of cool-down
+        assertEquals(26, p.segments.size)
+        val breakdown = p.at(19 * 60)!!                         // the 20th minute
+        assertEquals(135, breakdown.current.percent)
+        assertEquals(20, breakdown.current.step)
+        assertEquals(230, p.watts(breakdown.current.percent))   // 135 % of 170 W
+        assertEquals(68, p.watts(p.segments.first().percent))   // 40 %
+        assertEquals(272, p.watts(p.segments[24].percent))      // 160 %
+        assertEquals(Segment(Phase.COOLDOWN, 1500, 300, 60), p.segments.last())
+        assertEquals(p, WorkoutPlan.decode(p.encode()))
+    }
+
     @Test fun targetsArePercentagesOfTheFtp() {
         assertEquals(204, std.watts(std.percentOf(Phase.WORK)))    // 120 % of 170
         assertEquals(85, std.watts(std.percentOf(Phase.RECOVER)))  // 50 % of 170
@@ -99,7 +117,9 @@ class WorkoutTest {
     }
 
     @Test fun segmentsOfNoDurationAreLeftOut() {
-        assertEquals(120, WorkoutPlan.QUICK.totalS) // 5 x 5 + 3 x 20 + 2 x 10 + 15
+        val quick = std.withBlocks(1).withReps(3).withSeconds(Phase.WARMUP, 5).withSeconds(Phase.WORK, 20)
+            .withSeconds(Phase.RECOVER, 10).withSeconds(Phase.COOLDOWN, 15)
+        assertEquals(120, quick.totalS) // 5 x 5 + 3 x 20 + 2 x 10 + 15
         val bare = std.withSeconds(Phase.WARMUP, 0).withSeconds(Phase.REST, 0)
         assertEquals(Phase.WORK, bare.at(0)!!.current.phase)
         assertEquals(Phase.WORK, bare.at(525)!!.current.phase) // block 2 follows at once
@@ -109,7 +129,8 @@ class WorkoutTest {
         assertEquals(200, std.withPercent(Phase.WORK, 250).percentOf(Phase.WORK))
         assertEquals(5, std.withSeconds(Phase.WORK, 0).secondsOf(Phase.WORK))
         assertEquals(50, std.withFtp(0).ftpW)
-        assertEquals(1, std.withBlocks(0).blocks)
+        assertEquals(0, std.withBlocks(-1).blocks)
+        assertEquals(10, std.withBlocks(11).blocks)
         assertEquals(50, std.withReps(99).reps)
         assertEquals(1, std.withRampStep(0).rampStepPercent)
     }

@@ -63,12 +63,16 @@ The ANT+ logger and the BLE sensor sim (`sensorsim/`) are merged here. Applicati
   (it trails by two strokes; accepted) and the average over the whole interval, which matters more than the arrow; a 5 s
   mean with on/off thresholds and leaving out the transition were proposed and not wanted. The assistant read "load" as
   work only, so the warm-up ramp has no arrow either.
+- **Ramp test** (user, 10 Dec; replaces the quick test): blocks may now be 0. `WorkoutPlan.RAMP_TEST` = ramp 40 to 160 % FTP in
+  5 % steps of one minute (25 min) and a 5 min cool-down at 60 % (the assistant's choice), 30:00 in all. The user's expectation:
+  the rowing breaks down at about 135 % after some 20 minutes, and the FTP is 75 % of the power then. Nothing in the app
+  works that out; the work arrow does not show (no work intervals).
 - **Train page and interval plan** (30 Nov, between Setup and Live; user's wish): `Workout.kt`, after the desktop
   `workout.py`. User's settings: targets as % of one FTP (default 170 W, no 180 W cap here), default 3-12-30-15, work 120 %,
   recovery 50 %, rest and cool-down 60 %, rest 4:00, cool-down 3:00 (user, 10 Dec; first 3-10-30-15 with 5:00 each), warm-up = ramp 60 to 80 % FTP in 5 % steps of one minute; each
   interval shows its average power beside the target. Chosen by the assistant, open to change: the ramp is the whole warm-up
   (no steady part after it), a preset sets structure, durations and percentages and keeps the FTP (standard 3-12-30-15; sweet spot 1-3-480-180: work 90 %,
-  recovery, rest and cool-down 60 %, ramp 50 to 80 % over 7 min, user 10 Dec; quick test), the plan starts with the recording, no phase
+  recovery, rest and cool-down 60 %, ramp 50 to 80 % over 7 min, user 10 Dec; ramp test), the plan starts with the recording, no phase
   skip, no beeps (the desktop has audio cues), no laps in the `.fit`, the average of a finished interval is not kept on
   screen. Runs on the recording clock, locked while recording, stored in the settings (`plan` format `v2`, `plan_on`).
   **The user is testing it on the phone since 30 Nov.**
