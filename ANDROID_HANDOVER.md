@@ -1,6 +1,6 @@
 # MyTraining (`android/`, formerly the Android ANT+ logger): handover
 
-Read this first for any work in `android/`. Last updated 30 Nov 2026.
+Read this first for any work in `android/`. Last updated 10 Dec 2026.
 How to build, install and debug: see the skill `.claude/skills/android-ant-logger/SKILL.md`
 (a tracked file inside the otherwise git-ignored `.claude/`).
 
@@ -34,9 +34,10 @@ The ANT+ logger and the BLE sensor sim (`sensorsim/`) are merged here. Applicati
   data arrived, and after a reinstall it arrived at once. Cause not established. If it sticks: restart the broadcast on the watch.
   The client reconnects after 15 s without a reading.
 - The watch is connected while the app is on screen (`Watch`), and throughout a session.
-- **Landscape** since 27 Nov (the USB port's position): banner and tabs in one top row; Setup in two columns, rower Live with the
-  sliders (if any) beside the values, ANT+ Live in three columns. Since 30 Nov the mode's setting sits at the top of Setup's
-  right column with a little space above it, "Dim screen" below it, both over the full column, then the messages (user's wish).
+- **Landscape** since 27 Nov (the USB port's position): banner and tabs in one top row; Setup in two columns, rower Live with the values (the simulation's sliders beside them),
+  ANT+ Live in three columns. Since 30 Nov the mode's setting sits at the top of Setup's
+  right column with a little space above it, over the full column, then the messages; "Dim screen when idle" is in the left
+  column under the "Broadcast as" button (user's wish, 10 Dec).
 - **Live's buttons** run along the lower edge since 30 Nov (user's wish): Start/Stop recording at the left, as wide as the
   status banner (user's wish), Pause at the right, under the tabs.
 - **Pause pauses the recording** in every mode (user, 30 Nov; the simulation's old "stand still" pause is gone: not needed).
@@ -45,15 +46,16 @@ The ANT+ logger and the BLE sensor sim (`sensorsim/`) are merged here. Applicati
   pause out. The file holds `recording_paused` markers; the `.fit` gets timer stop/start events, no records in the pause,
   and a timer time without it. The ANT+ raw capture runs on and has no pause markers (the analysis scripts see the pause).
   Unit-tested only: no paused `.fit` has been imported into Garmin Connect yet.
-- **Rule (user, 30 Nov): Live shows sliders only while a simulation is running** (as the plan shows only with "Use the
-  plan" on). That includes the bike factor sliders: while really rowing they cannot be changed; the saved factors apply.
+- **Sliders** (user, 10 Dec, after a mix-up that was reverted): **Live** has the simulation's two sliders only while a simulation
+  runs, beside the values in the same two rows (stroke rate on top, pace below). The bike profile's two **factor sliders** are on
+  **Setup**, in the right column under the monitor fill setting (they are calibration too), always shown while the bike profile
+  is on in rower or simulation mode; a forgotten speed factor, hidden on Live, once made the sent power differ from the shown
+  one, and the label now says what the factor makes of the power.
 - **Live with a plan** (user, 30 Nov): one font size for the countdown, target, interval average and the four values;
   these four are time (upper left), spm (upper right), watt (lower left), bpm (lower right). `RowView.drawPlan`: four equal
   columns, plan on the left half; the size comes from the widest possible text, so it does not jump.
-- **Live without a plan** (user, 30 Nov): the same four values in the same two rows, over the whole width; pace and
-  distance are no longer shown (still recorded). The simulation's sliders sit to the right in these rows: stroke rate on top,
-  speed (pace) below, each with its bike factor under it in the bike profile. This replaces the older notes here that
-  Live shows pace and distance with the plan off.
+- **Live without a plan** (user, 30 Nov): the same four values in the same two rows, over the whole width (beside the
+  simulation's sliders when they show); pace and distance are no longer shown (still recorded).
 - **Power arrow** (user, 30 Nov; plan on, recording, not paused, **work intervals only**): `IntervalPower.predicted` = (work so
   far + shown power x time left) / (time counted + time left). `Push.needed` shows a green up or red down arrow under the
   live watt when that is off the target by more than a band shrinking linearly from **10 % of the target at the interval's
@@ -62,10 +64,11 @@ The ANT+ logger and the BLE sensor sim (`sensorsim/`) are merged here. Applicati
   mean with on/off thresholds and leaving out the transition were proposed and not wanted. The assistant read "load" as
   work only, so the warm-up ramp has no arrow either.
 - **Train page and interval plan** (30 Nov, between Setup and Live; user's wish): `Workout.kt`, after the desktop
-  `workout.py`. User's settings: targets as % of one FTP (default 170 W, no 180 W cap here), default 3-10-30-15, work 120 %,
-  recovery 50 %, rest and cool-down 60 %, cool-down 5:00, warm-up = ramp 60 to 80 % FTP in 5 % steps of one minute; each
+  `workout.py`. User's settings: targets as % of one FTP (default 170 W, no 180 W cap here), default 3-12-30-15, work 120 %,
+  recovery 50 %, rest and cool-down 60 %, rest 4:00, cool-down 3:00 (user, 10 Dec; first 3-10-30-15 with 5:00 each), warm-up = ramp 60 to 80 % FTP in 5 % steps of one minute; each
   interval shows its average power beside the target. Chosen by the assistant, open to change: the ramp is the whole warm-up
-  (no steady part after it), rest 5:00, presets keep FTP and percentages, the plan starts with the recording, no phase
+  (no steady part after it), a preset sets structure, durations and percentages and keeps the FTP (standard 3-12-30-15; sweet spot 1-3-480-180: work 90 %,
+  recovery, rest and cool-down 60 %, ramp 50 to 80 % over 7 min, user 10 Dec; quick test), the plan starts with the recording, no phase
   skip, no beeps (the desktop has audio cues), no laps in the `.fit`, the average of a finished interval is not kept on
   screen. Runs on the recording clock, locked while recording, stored in the settings (`plan` format `v2`, `plan_on`).
   **The user is testing it on the phone since 30 Nov.**
@@ -74,7 +77,7 @@ The ANT+ logger and the BLE sensor sim (`sensorsim/`) are merged here. Applicati
   periods while strokes are coming (`S4Decoder`). So it can differ a little from the average of the recorded `.fit` values.
 - The monitor fill setting is part of the measurement: it changes the watts shown, broadcast **and recorded**.
 - **Rower power follows the effort** (27 Nov): the cube law applied moment by moment, averaged over the last two strokes
-  (`rowPower` in `S4.kt`; nothing else; what was tried is in `ROWER_HANDOVER.md`). Speed keeps its 15 s adaptive average. The bike
+  (`rowPower` in `S4.kt`; nothing else; what was tried is in `ROWER_HANDOVER.md`). Speed is the mean over the same two strokes (10 Dec, user; it was a 15 s adaptive average, `AdaptiveSmoother`, now removed). The bike
   profile broadcasts this power x speed factor^3. Every rower session writes the raw monitor lines to `s4_<time>.csv`. The USB
   rower works on the phone (one message every 25 ms, no bursts). Rowed on short intervals and accepted.
 - `sensorsim/` stays until the hardware tests pass, then it is to be deleted (its findings: `SENSORSIM_HANDOVER.md`, still valid for

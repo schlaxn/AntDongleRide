@@ -8,11 +8,29 @@ class WorkoutTest {
     private val std = WorkoutPlan.STANDARD
 
     @Test fun standardPlan() {
-        assertEquals("3-10-30-15", std.shorthand)
+        assertEquals("3-12-30-15", std.shorthand)
         assertEquals(170, std.ftpW)
-        // 5 x 60 ramp + 3 x (10 x 30 + 9 x 15 = 435) + 2 x 300 rest + 300 cool-down = 41:45
-        assertEquals(2505, std.totalS)
-        assertEquals(5 + 3 * 19 + 2 + 1, std.segments.size)
+        // 5 x 60 ramp + 3 x (12 x 30 + 11 x 15 = 525) + 2 x 240 rest + 180 cool-down = 42:15
+        assertEquals(2535, std.totalS)
+        assertEquals(5 + 3 * 23 + 2 + 1, std.segments.size)
+    }
+
+    @Test fun sweetSpotBlock() {
+        val p = WorkoutPlan.SWEET_SPOT
+        assertEquals("1-3-480-180", p.shorthand)
+        assertEquals(listOf(50, 55, 60, 65, 70, 75, 80), p.rampPercents)
+        assertEquals(420, p.rampSeconds)                         // 7 minutes
+        // ramp 7:00, 3 x 8:00 work with 2 x 3:00 between (the last recovery is skipped), cool-down 5:00 = 42:00
+        assertEquals(2520, p.totalS)
+        assertEquals(7 + 3 + 2 + 1, p.segments.size)
+        val work = p.segments.filter { it.phase == Phase.WORK }
+        assertEquals(listOf(480, 480, 480), work.map { it.durationS })
+        assertEquals(listOf(153, 153, 153), work.map { p.watts(it.percent) })    // 90 % of 170
+        assertEquals(102, p.watts(p.percentOf(Phase.RECOVER)))                    // 60 %
+        assertEquals(102, p.watts(p.percentOf(Phase.COOLDOWN)))
+        assertEquals(85, p.watts(p.segments.first().percent))                     // the ramp starts at 50 %
+        assertEquals(136, p.watts(p.segments[6].percent))                         // and ends at 80 %
+        assertEquals(Phase.COOLDOWN, p.segments.last().phase)
     }
 
     @Test fun targetsArePercentagesOfTheFtp() {
@@ -60,23 +78,23 @@ class WorkoutTest {
     }
 
     @Test fun restTakesTheLastRecoverysPlace() {
-        // one block: 10 x 30 + 9 x 15 = 435 s
-        val last = std.at(300 + 434)!!
-        assertEquals(10, last.current.rep)
+        // one block: 12 x 30 + 11 x 15 = 525 s
+        val last = std.at(300 + 524)!!
+        assertEquals(12, last.current.rep)
         assertEquals(Phase.REST, last.next!!.phase)
-        val rest = std.at(300 + 435)!!
+        val rest = std.at(300 + 525)!!
         assertEquals(Phase.REST, rest.current.phase)
-        assertEquals(300, rest.leftS)
+        assertEquals(240, rest.leftS)
         assertEquals(2, rest.next!!.block)
-        assertEquals(2550, std.copy(skipLastRecover = false).totalS) // three more recoveries of 15 s
+        assertEquals(2580, std.copy(skipLastRecover = false).totalS) // three more recoveries of 15 s
     }
 
     @Test fun nothingBeforeTheStartOrAfterTheEnd() {
-        val end = std.at(2504)!!
+        val end = std.at(2534)!!
         assertEquals(Phase.COOLDOWN, end.current.phase)
         assertEquals(1, end.leftS)
         assertNull(end.next)
-        assertNull(std.at(2505))
+        assertNull(std.at(2535))
         assertNull(std.at(-1))
     }
 
@@ -84,7 +102,7 @@ class WorkoutTest {
         assertEquals(120, WorkoutPlan.QUICK.totalS) // 5 x 5 + 3 x 20 + 2 x 10 + 15
         val bare = std.withSeconds(Phase.WARMUP, 0).withSeconds(Phase.REST, 0)
         assertEquals(Phase.WORK, bare.at(0)!!.current.phase)
-        assertEquals(Phase.WORK, bare.at(435)!!.current.phase) // block 2 follows at once
+        assertEquals(Phase.WORK, bare.at(525)!!.current.phase) // block 2 follows at once
     }
 
     @Test fun valuesStayInTheirRanges() {
@@ -109,7 +127,7 @@ class WorkoutTest {
         val plan = std.withFtp(182).withBlocks(2).withReps(8).withSeconds(Phase.WORK, 40)
             .withPercent(Phase.RECOVER, 55).withPercent(Phase.WARMUP, 50).withRampTo(75).withRampStep(10)
             .copy(skipLastRecover = false)
-        assertEquals("v2,182,2,8,0,75,10,60,40,15,300,300,50,120,55,60,60", plan.encode())
+        assertEquals("v2,182,2,8,0,75,10,60,40,15,240,180,50,120,55,60,60", plan.encode())
         assertEquals(plan, WorkoutPlan.decode(plan.encode()))
         assertEquals(std, WorkoutPlan.decode(null))
         assertEquals(std, WorkoutPlan.decode("v2,170"))

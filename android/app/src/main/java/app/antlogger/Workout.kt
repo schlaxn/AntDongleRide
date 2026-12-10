@@ -15,8 +15,8 @@ enum class Phase(
     WARMUP("WARM-UP", 0..600, 15, 60, 5..200, 60),
     WORK("WORK", 5..600, 5, 30, 0..200, 120),
     RECOVER("RECOVER", 0..600, 5, 15, 0..200, 50),
-    REST("REST", 0..900, 30, 300, 0..200, 60),
-    COOLDOWN("COOL-DOWN", 0..3600, 60, 300, 0..200, 60),
+    REST("REST", 0..900, 30, 240, 0..200, 60),
+    COOLDOWN("COOL-DOWN", 0..3600, 60, 180, 0..200, 60),
 }
 
 /** [block], [rep] and [step] (of the ramp) count from 1; 0 where the segment is not part of one. */
@@ -33,7 +33,7 @@ data class PlanPosition(val current: Segment, val leftS: Int, val next: Segment?
 data class WorkoutPlan(
     val ftpW: Int = 170,
     val blocks: Int = 3,
-    val reps: Int = 10,
+    val reps: Int = 12,
     val seconds: Map<Phase, Int> = Phase.entries.associateWith { it.defaultSeconds },
     val percent: Map<Phase, Int> = Phase.entries.associateWith { it.defaultPercent },
     val rampToPercent: Int = 80,   // the ramp's last step
@@ -66,7 +66,7 @@ data class WorkoutPlan(
 
     fun withRampStep(v: Int) = copy(rampStepPercent = v.coerceIn(RAMP_STEP))
 
-    /** "3-10-30-15": blocks, reps, seconds of work, seconds of recovery. */
+    /** "3-12-30-15": blocks, reps, seconds of work, seconds of recovery. */
     val shorthand get() = "$blocks-$reps-${secondsOf(Phase.WORK)}-${secondsOf(Phase.RECOVER)}"
 
     /** The targets of the warm-up's steps: from its start in equal steps, ending exactly at [rampToPercent]. */
@@ -128,8 +128,18 @@ data class WorkoutPlan(
         private const val FORMAT = "v2" // v1 held watts
         private const val FIXED = 6     // the values before the per-phase ones
 
-        /** The usual 3-10-30-15. */
+        /** The usual 3-12-30-15. */
         val STANDARD = WorkoutPlan()
+
+        /** Sweet spot for rowing: 3 x 8 min at 90 % FTP with 3 min at 60 %; 60 % for rest and cool-down; ramp 50 to 80 % in 7 min. */
+        val SWEET_SPOT = WorkoutPlan(
+            blocks = 1, reps = 3,
+            seconds = Phase.entries.associateWith { it.defaultSeconds } + (Phase.WORK to 480) + (Phase.RECOVER to 180) +
+                (Phase.REST to 300) + (Phase.COOLDOWN to 300),
+            percent = mapOf(
+                Phase.WARMUP to 50, Phase.WORK to 90, Phase.RECOVER to 60, Phase.REST to 60, Phase.COOLDOWN to 60,
+            ),
+        )
 
         /** Two minutes, to try the screens. */
         val QUICK = WorkoutPlan(

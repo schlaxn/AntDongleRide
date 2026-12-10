@@ -46,7 +46,7 @@ import kotlin.math.roundToInt
  *  - Train: the interval plan.
  *  - Live: the values with the running plan; along the lower edge Start/Stop recording and, at its right, Pause
  *    recording. Only while a simulation is running, its sliders sit beside the values in the same two rows: stroke rate
- *    on top, speed below.
+ *    on top, speed below. The bike profile's factors are on Setup, in the right column under the fill setting.
  * The mode follows what is plugged into the USB port: WaterRower, ANT+ stick, or nothing (simulation). A status strip
  * on top of all pages shows the mode, recording time, heart rate, power and speed; the page tabs sit next to it.
  */
@@ -74,7 +74,7 @@ class MainActivity : Activity() {
     private lateinit var rowPage: LinearLayout
     private lateinit var sliderColumn: LinearLayout // beside the values; only while a simulation is running
     private lateinit var rowView: RowView
-    private lateinit var bikeSliders: List<View>    // bike profile only: the two factor sliders
+    private lateinit var factorBox: LinearLayout   // Setup: the bike profile's two factor sliders
     private lateinit var pauseButton: Button
     private lateinit var gestures: GestureDetector
     private val sliders = ArrayList<SeekBar>()      // a swipe that starts on one of them must not change the page
@@ -167,7 +167,11 @@ class MainActivity : Activity() {
         val antMode = mode == Mode.ANT
         profileButton.visibility = if (antMode) View.GONE else View.VISIBLE
         fillSetting.visibility = if (antMode) View.GONE else View.VISIBLE
+        pagesView.visibility = if (antMode) View.VISIBLE else View.GONE   // the pages and the raw messages are ANT+ only
+        logView.visibility = if (antMode) View.VISIBLE else View.GONE
         hrPreferButton.visibility = if (antMode) View.VISIBLE else View.GONE
+        // the factors are in plain sight whenever the rower or the simulation poses as a bike
+        factorBox.visibility = if (!antMode && Controls.bike) View.VISIBLE else View.GONE
         wheelSetting.visibility = if (antMode) View.VISIBLE else View.GONE
         profileButton.isEnabled = s == null // the Bluetooth sensors are set up at the session start
         profileButton.text = if (Controls.bike) "Broadcast as: BIKE (power + cadence)" else "Broadcast as: ROWER (FTMS + power)"
@@ -205,7 +209,6 @@ class MainActivity : Activity() {
         recordButton.setBackgroundColor(if (recording) Color.rgb(170, 30, 30) else Color.rgb(40, 40, 40))
         antLive.visibility = if (mode == Mode.ANT) View.VISIBLE else View.GONE
         rowPage.visibility = if (mode == Mode.ANT) View.GONE else View.VISIBLE
-        for (v in bikeSliders) v.visibility = if (Controls.bike) View.VISIBLE else View.GONE
         sliderColumn.visibility = if (s?.mode == Mode.SIM) View.VISIBLE else View.GONE // a running simulation only
         pauseButton.isEnabled = recording
         pauseButton.alpha = if (recording) 1f else 0.4f
@@ -367,6 +370,17 @@ class MainActivity : Activity() {
             Controls.fillLitres = 13.0 + it / 2.0
         }
 
+        // the bike profile's factors, logarithmic for the speed: 1/2 at the left, 1 in the middle, 2 at the right
+        factorBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        slider(factorBox, 200, ((ln(Controls.speedFactor) / ln(2.0) + 1.0) * 100).roundToInt(), {
+            val f = 2.0.pow(it / 100.0 - 1.0)
+            "Speed factor x%.3f: power sent = shown x %.2f".format(f, f * f * f)
+        }) { Controls.speedFactor = 2.0.pow(it / 100.0 - 1.0) }
+        slider(factorBox, 200, ((Controls.cadenceFactor - 2.0) * 100).roundToInt(),
+            { "Cadence factor x%.2f: cadence sent = stroke rate x this".format(2.0 + it / 100.0) }) {
+            Controls.cadenceFactor = 2.0 + it / 100.0
+        }
+
         val wheelEdit = EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setTextSize(TypedValue.COMPLEX_UNIT_PX, tBtn * 0.8f)
@@ -412,13 +426,14 @@ class MainActivity : Activity() {
             typeface = Typeface.MONOSPACE
             gravity = Gravity.BOTTOM
         }
-        // controls on the left; on the right the setting of the mode, "Dim screen" below it, then the messages
+        // controls on the left, "Dim screen" under the broadcast button; on the right the setting of the mode, then the messages
         val setupControls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(connectButton, weight(1.0f)); gap(connectButton)
             addView(watchButton, weight(1.0f)); gap(watchButton)
             addView(garminButton, weight(1.0f)); gap(garminButton)
             addView(profileButton, weight(1.0f))
+            addView(dimCheck, weight(0.7f)) // below the broadcast button (user's wish)
             addView(hrPreferButton, weight(1.0f))
         }
         val setupMessages = LinearLayout(this).apply {
@@ -426,7 +441,7 @@ class MainActivity : Activity() {
             val above = (h * 0.015f).toInt() // keeps the setting clear of the top row
             addView(fillSetting, weight(1.5f).apply { topMargin = above }) // only one of these two shows
             addView(wheelSetting, weight(1.5f).apply { topMargin = above })
-            addView(dimCheck, weight(0.8f))
+            addView(factorBox, weight(2.0f)) // the bike profile's factors, only with the bike profile
             addView(statusText, weight(2.2f)) // room for the export / recovery message (4 lines)
             addView(infoText, weight(1.4f))
             addView(readOnly, weight(0.8f))
@@ -458,20 +473,6 @@ class MainActivity : Activity() {
             val pace = 180 - it
             "Simulated pace %d:%02d /500 m = %d W".format(pace / 60, pace % 60, rowingPowerW(500.0 / pace, Controls.fillLitres))
         }) { Controls.paceS = 180 - it }
-        val cadenceFactor = box()
-        slider(cadenceFactor, 200, ((Controls.cadenceFactor - 2.0) * 100).roundToInt(),
-            { "Cadence factor x%.2f (broadcast)".format(2.0 + it / 100.0) }) {
-            Controls.cadenceFactor = 2.0 + it / 100.0
-        }
-        strokeRow.addView(cadenceFactor, weight(1f))
-        // logarithmic: 1/2 at the left, 1 in the middle, 2 at the right; each step is the same ratio
-        val speedFactor = box()
-        slider(speedFactor, 200, ((ln(Controls.speedFactor) / ln(2.0) + 1.0) * 100).roundToInt(),
-            { "Speed factor x%.3f (broadcast)".format(2.0.pow(it / 100.0 - 1.0)) }) {
-            Controls.speedFactor = 2.0.pow(it / 100.0 - 1.0)
-        }
-        speedRow.addView(speedFactor, weight(1f))
-        bikeSliders = listOf(cadenceFactor, speedFactor)
         pauseButton = Button(this).dark(tBtn * 1.1f).apply { setOnClickListener { TrainingService.current?.togglePause() } }
         sliderColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

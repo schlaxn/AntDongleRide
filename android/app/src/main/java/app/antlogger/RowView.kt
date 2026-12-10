@@ -12,7 +12,7 @@ import android.graphics.RectF
  * and heart rate. With a plan they take the right half and the plan the left (the running phase, its countdown, its
  * target beside the average power so far in it, the next phase); without one they take the whole width. All numbers have
  * one size. During a recorded work interval, an arrow under the power says which way to go when holding it would miss the
- * target (see [Push]). The simulation's sliders sit beside this view, in the same two rows.
+ * target (see [Push]). While a simulation runs, its sliders sit beside this view, in the same two rows.
  */
 class RowView(context: Context, session: () -> Training?) : DashView(context, session) {
 

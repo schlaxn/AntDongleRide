@@ -54,20 +54,37 @@ class S4Test {
         assertEquals(10.0, d.snapshot(2.0).distanceM, 1e-9)
     }
 
-    @Test fun speedIsAveragedOverAtLeastFifteenSeconds() {
+    // 9 ticks in every period: 9 / 0.025 s / 91.8 = 3.922 m/s, a stroke every 2 s
+    @Test fun speedIsTheMeanOverTheLastTwoStrokes() {
         val d = S4Decoder()
-        for (i in 0 until 10) d.onLine("P0A", 0.1 * i)     // 100 ticks in 0.9 s
-        // only 1 s has passed since the first pulse, so the average covers 1 s (the minimum divisor)
-        assertEquals(100 / 1.0 / 91.8, d.snapshot(1.0).speedMps, 1e-9)
-        // at 20 s the pulses are older than the 15 s window: standing still
-        assertEquals(0.0, d.snapshot(20.0).speedMps, 1e-12)
+        feed(d, 0, 800) { 9 }
+        assertEquals(9 / 0.025 / 91.8, d.snapshot(799 * 0.025).speedMps, 1e-9)
     }
 
-    @Test fun speedSpreadsAcrossTheWindow() {
+    // swinging between 6 and 10 ticks in blocks of 20 periods: over whole strokes the mean is 8 wherever the stroke is cut
+    @Test fun speedDoesNotRippleWithinAStroke() {
         val d = S4Decoder()
-        // 10 lines a second of 10 ticks: at t = 15 s the pulse at t = 0 has left the window; 149 pulses = 1490 ticks over 15 s
-        for (i in 0 until 150) d.onLine("P0A", 0.1 * i)
-        assertEquals(1490.0 / 15 / 91.8, d.snapshot(15.0).speedMps, 1e-9)
+        feed(d, 0, 700) { if (it / 20 % 2 == 0) 6 else 10 }
+        val seen = (0 until 8).map { i ->
+            feed(d, 700 + 10 * i, 710 + 10 * i) { if (it / 20 % 2 == 0) 6 else 10 }
+            d.snapshot((709 + 10 * i) * 0.025).speedMps
+        }
+        for (v in seen) assertEquals(8 / 0.025 / 91.8, v, 8 / 0.025 / 91.8 * 0.03)
+    }
+
+    @Test fun speedFollowsAChangeWithinTwoStrokes() {
+        val d = S4Decoder()
+        feed(d, 0, 400) { 6 }
+        feed(d, 400, 480) { 12 }
+        assertEquals(9 / 0.025 / 91.8, d.snapshot(479 * 0.025).speedMps, 1e-9)    // two seconds in: half of the window
+        feed(d, 480, 560) { 12 }
+        assertEquals(12 / 0.025 / 91.8, d.snapshot(559 * 0.025).speedMps, 1e-9)   // four seconds in: all of it
+    }
+
+    @Test fun speedReadsZeroWithoutStrokes() {
+        val d = S4Decoder()
+        feed(d, 0, 200) { 8 }
+        assertEquals(0.0, d.snapshot(9.1).speedMps, 0.0)
     }
 
     @Test fun strokeRateFromStrokeIntervals() {

@@ -83,10 +83,14 @@ class TrainPage(context: Context, private val h: Float, session: () -> Training?
             change(Controls.plan.withReps(Controls.plan.reps + if (up) 1 else -1))
         }, down(1f))
         structure.addView(skipCheck, down(1f))
+        fun presetButton(name: String, plan: WorkoutPlan) = button("$name\n${plan.shorthand}") { preset(plan) }.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, this@TrainPage.text * 0.75f)
+        }
         structure.addView(row().apply {
-            addView(button("Standard 3-10-30-15") { preset(WorkoutPlan.STANDARD) }, across(1f))
-            addView(button("Quick test 1-3-20-10") { preset(WorkoutPlan.QUICK) }, across(1f).apply { leftMargin = side })
-        }, down(1f))
+            addView(presetButton("Standard", WorkoutPlan.STANDARD), across(1f))
+            addView(presetButton("Sweet spot", WorkoutPlan.SWEET_SPOT), across(1f).apply { leftMargin = side })
+            addView(presetButton("Quick test", WorkoutPlan.QUICK), across(1f).apply { leftMargin = side })
+        }, down(1.2f))
 
         addView(row().apply {
             addView(phases, across(1.8f))
@@ -105,12 +109,8 @@ class TrainPage(context: Context, private val h: Float, session: () -> Training?
         preview.invalidate()
     }
 
-    /** A preset sets the structure and the durations; the FTP and the percentages stay as they are. */
-    private fun preset(plan: WorkoutPlan) {
-        val mine = Controls.plan
-        change(plan.copy(ftpW = mine.ftpW, percent = mine.percent,
-            rampToPercent = mine.rampToPercent, rampStepPercent = mine.rampStepPercent))
-    }
+    /** A preset sets the structure, the durations and the percentages; your FTP stays. */
+    private fun preset(plan: WorkoutPlan) = change(plan.copy(ftpW = Controls.plan.ftpW))
 
     private fun change(plan: WorkoutPlan) {
         Controls.plan = plan

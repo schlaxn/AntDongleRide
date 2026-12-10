@@ -358,6 +358,13 @@ Goal: power rises as soon as the effort does, on screen, in the recording and in
 - The term was also never validated against a measurement (the water lags the paddle in the drive). Do not bring it back unless the
   user asks.
 
+### Speed over the same two strokes (10 Dec, user's idea; MyTraining)
+- Speed is no longer the 15 s adaptive average: `rowSpeed` takes the ticks of the same window as the power (the last two strokes'
+  duration) and zero without a stroke for 5 s. It is steadier and quicker. Replayed on the rows of 27 Nov: the pace wobbled with
+  an sd of 3.2 s per 500 m before and 2.1 s now (steady 30 s stretches), and a change of effort showed within 3.5 to 4.8 s,
+  where the old average took 15 to 35 s. The speed in the recording, on the screen and in the FTMS rower data all follow it.
+  `AdaptiveSmoother` (`Smoothing.kt`) lost its only user and was removed. The laptop app is unchanged.
+
 ### Verification and limits
 - Rowed against the monitor on the phone with the 1 stroke + calming version: steady easy and hard rowing agreed within a few watts
   (the monitor itself moves by a few). The readings are in the private notes.
